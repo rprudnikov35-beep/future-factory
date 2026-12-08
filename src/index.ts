@@ -5,6 +5,7 @@ interface Env {
   TELEGRAM_ADMIN_IDS?: string;
   TELEGRAM_BOT_USERNAME?: string;
   TELEGRAM_CHANNEL_URL?: string;
+  TELEGRAM_CHANNEL_ID?: string;
 }
 
 interface TelegramUser {
@@ -75,6 +76,12 @@ interface LeaderboardRow {
   label: string;
   points: number;
   forecasts: number;
+}
+
+interface ScheduledPostRow {
+  id: number;
+  slug: string;
+  body: string;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -161,6 +168,55 @@ async function showLeaderboard(env: Env, token: string, chatId: number): Promise
     `${index + 1}. ${leader.label} — ${leader.points} FP · ${leader.forecasts} forecast${leader.forecasts === 1 ? "" : "s"}`,
   );
   await sendMessage(token, chatId, `🏆 FUTURE FACTORY leaderboard\n\n${rows.join("\n")}\n\nMake your first forecast with /events.`, menuKeyboard());
+}
+
+async function publishScheduledPost(env: Env): Promise<void> {
+  const channelId = env.TELEGRAM_CHANNEL_ID;
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!channelId || !token) return;
+
+  const post = await env.DB.prepare(`
+    SELECT id, slug, body
+    FROM scheduled_posts
+    WHERE (status = 'scheduled' AND scheduled_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       OR (status = 'publishing' AND last_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes'))
+    ORDER BY scheduled_at, id
+    LIMIT 1
+  `).first<ScheduledPostRow>();
+  if (!post) return;
+
+  const claimed = await env.DB.prepare(`
+    UPDATE scheduled_posts
+    SET status = 'publishing', attempts = attempts + 1,
+        last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = NULL
+    WHERE id = ? AND (
+      status = 'scheduled' OR
+      (status = 'publishing' AND last_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes'))
+    )
+  `).bind(post.id).run();
+  if (claimed.meta.changes === 0) return;
+
+  try {
+    const sent = await telegramApi<{ message_id: number }>(token, "sendMessage", {
+      chat_id: channelId,
+      text: post.body,
+      disable_web_page_preview: true,
+    });
+    await env.DB.prepare(`
+      UPDATE scheduled_posts
+      SET status = 'published', published_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          telegram_message_id = ?, last_error = NULL
+      WHERE id = ? AND status = 'publishing'
+    `).bind(String(sent.message_id), post.id).run();
+  } catch {
+    await env.DB.prepare(`
+      UPDATE scheduled_posts
+      SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'scheduled' END,
+          last_error = 'telegram_publish_failed'
+      WHERE id = ? AND status = 'publishing'
+    `).bind(post.id).run();
+    console.error("Scheduled channel post failed", post.slug);
+  }
 }
 
 async function recordReferral(env: Env, telegramUserId: number, startPayload: string | undefined): Promise<void> {
@@ -1178,6 +1234,10 @@ async function handleCallback(
 }
 
 export default {
+  scheduled(_controller: ScheduledController, env: Env, context: ExecutionContext): void {
+    context.waitUntil(publishScheduledPost(env));
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 

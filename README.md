@@ -38,7 +38,7 @@ wrangler.jsonc        Worker and D1 binding configuration
 4. Replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc` with the D1 database ID.
 5. Apply the schema locally with `npm run db:local`.
 6. Load Season 01 forecasts, initiatives, and missions with `npm run db:seed:local`.
-7. Copy `.dev.vars.example` to `.dev.vars` and fill the values locally. `TELEGRAM_ADMIN_IDS` is a comma-separated list of Telegram numeric user IDs. Run `/myid` in the bot to find your ID, then add it locally. Keep all values private; `.dev.vars` is ignored by Git.
+7. Copy `.dev.vars.example` to `.dev.vars` and fill the values locally. `TELEGRAM_ADMIN_IDS` is a comma-separated list of Telegram numeric user IDs. Run `/myid` in the bot to find your ID, then add it locally. For channel posting, set `TELEGRAM_CHANNEL_ID` to the channel username (for example `@yourchannel`) and make the bot an admin allowed to post. Keep all values private; `.dev.vars` is ignored by Git.
 8. Run automated checks with `npm test`, then start the Worker with `npm run dev`.
 
 Never commit bot tokens or other secrets. The Worker uses `TELEGRAM_BOT_TOKEN` to call Telegram's Bot API and `TELEGRAM_WEBHOOK_SECRET` to validate inbound requests.
@@ -60,7 +60,7 @@ Webhook updates are keyed by Telegram's `update_id`, so completed redeliveries a
 
 The initial schema is in `db/schema.sql`: `users`, `events`, `predictions`, `votes`, `initiatives`, `missions`, `mission_members`, `point_ledger`, `event_results`, `audit_logs`, `webhook_updates`, and `referrals`.
 
-`db/schema.sql` is the current schema snapshot; `db/migrations/` is the source for applying versioned changes. `db/seed.sql` contains Season 01 forecast questions and resolution rules. `content/season-01-launch.md` contains a ready-to-post launch sequence and 45-day cadence. Replace its channel and bot link placeholders before publishing. `npm run db:seed:remote` writes this content to a remote database; it is intentionally not run during local preparation.
+`db/schema.sql` is the current schema snapshot; `db/migrations/` is the source for applying versioned changes. `db/seed.sql` contains Season 01 forecast questions and resolution rules. Migration `0002_scheduled_channel_posts.sql` adds ten launch posts to a D1 queue. A 15-minute Cron Trigger publishes at most one due post per run after `TELEGRAM_CHANNEL_ID` is configured and the bot can post in that channel. `content/season-01-launch.md` contains the launch sequence and editorial cadence. `npm run db:seed:remote` writes starter content to a remote database; it is intentionally not run during local preparation.
 
 ## Checks
 

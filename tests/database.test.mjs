@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const schema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../db/migrations/0001_initial.sql", import.meta.url), "utf8");
+const scheduledPostsMigration = readFileSync(new URL("../db/migrations/0002_scheduled_channel_posts.sql", import.meta.url), "utf8");
 const seed = readFileSync(new URL("../db/seed.sql", import.meta.url), "utf8");
 
 test("Season 01 seed creates ten measurable forecasts and is safe to rerun", () => {
@@ -76,6 +77,22 @@ test("leaderboard ranks active human contributors and hides usernames when absen
       ORDER BY points DESC, forecasts DESC, u.id ASC LIMIT 10
     `).all();
     assert.deepEqual(leaders.map((row) => [row.label, row.points]), [["Community member", 35], ["@alpha", 20]]);
+  } finally {
+    db.close();
+  }
+});
+
+test("scheduled-post migration creates ten dated posts with real paragraph breaks", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migration);
+    db.exec(scheduledPostsMigration);
+    db.exec(scheduledPostsMigration);
+    const count = db.prepare("SELECT COUNT(*) AS count FROM scheduled_posts").get().count;
+    const post = db.prepare("SELECT body, status FROM scheduled_posts WHERE slug = 'season-01-launch'").get();
+    assert.equal(count, 10);
+    assert.equal(post.status, "scheduled");
+    assert.match(post.body, /\n\n/);
   } finally {
     db.close();
   }

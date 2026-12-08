@@ -134,6 +134,20 @@ CREATE TABLE IF NOT EXISTS referrals (
   CHECK (inviter_user_id <> invited_user_id)
 );
 
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 4000),
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'publishing', 'published', 'failed')),
+  scheduled_at TEXT NOT NULL,
+  last_attempt_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  telegram_message_id TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  published_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_predictions_event ON predictions(event_id);
 CREATE INDEX IF NOT EXISTS idx_predictions_user ON predictions(user_id);
 CREATE INDEX IF NOT EXISTS idx_votes_event ON votes(event_id);
@@ -145,3 +159,4 @@ CREATE INDEX IF NOT EXISTS idx_point_ledger_user_created ON point_ledger(user_id
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_webhook_updates_status ON webhook_updates(status);
 CREATE INDEX IF NOT EXISTS idx_referrals_inviter_status ON referrals(inviter_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(status, scheduled_at);

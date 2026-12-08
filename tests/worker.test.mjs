@@ -103,3 +103,40 @@ test("bot responses and button labels are English", async (t) => {
   const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /[\u0400-\u04FF]/u);
 });
+
+test("scheduled Worker posts one due item to the configured channel", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let message;
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /\/sendMessage$/);
+    message = JSON.parse(options.body);
+    return Response.json({ ok: true, result: { message_id: 77 } });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const statements = [];
+  const db = {
+    prepare(query) {
+      const statement = {
+        values: [],
+        bind(...values) { this.values = values; return this; },
+        async first() { return { id: 4, slug: "launch", body: "Launch post" }; },
+        async run() { statements.push({ query, values: this.values }); return { meta: { changes: 1 } }; },
+      };
+      return statement;
+    },
+  };
+  const pending = [];
+  worker.scheduled(
+    { cron: "*/15 * * * *", scheduledTime: Date.now(), noRetry() {} },
+    { DB: db, TELEGRAM_BOT_TOKEN: "test-only-token", TELEGRAM_CHANNEL_ID: "@factory_test" },
+    { waitUntil(promise) { pending.push(promise); }, passThroughOnException() {} },
+  );
+  await Promise.all(pending);
+
+  assert.equal(message.chat_id, "@factory_test");
+  assert.equal(message.text, "Launch post");
+  assert.equal(statements.length, 2);
+  assert.match(statements[0].query, /SET status = 'publishing'/);
+  assert.match(statements[1].query, /SET status = 'published'/);
+});

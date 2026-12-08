@@ -6,6 +6,9 @@
   "vars": {
     "TELEGRAM_BOT_USERNAME": "FutureFactoryGlobalBot"
   },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
   "d1_databases": [
     {
       "binding": "DB",
