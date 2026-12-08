@@ -4,7 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-08",
   "vars": {
-    "TELEGRAM_BOT_USERNAME": "FutureFactoryGlobalBot"
+    "TELEGRAM_BOT_USERNAME": "FutureFactoryGlobalBot",
+    "TELEGRAM_CHANNEL_URL": "https://t.me/FutureFactoryGlobal",
+    "TELEGRAM_CHANNEL_ID": "-1005951793817"
   },
   "triggers": {
     "crons": ["*/15 * * * *"]
