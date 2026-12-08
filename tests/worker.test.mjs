@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import worker from "../src/index.ts";
 
 const request = (path, options = {}) => new Request(`https://factory.test${path}`, options);
@@ -59,4 +60,46 @@ test("webhook rejects malformed JSON and invalid update IDs", async () => {
   }), env);
   assert.equal(badId.status, 400);
   assert.deepEqual(await badId.json(), { error: "invalid_update" });
+});
+
+test("bot responses and button labels are English", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let telegramMessage;
+  globalThis.fetch = async (_url, options) => {
+    telegramMessage = JSON.parse(options.body);
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const statement = {
+    bind() { return this; },
+    async run() { return { meta: { changes: 1 } }; },
+    async first() { return null; },
+    async all() { return { results: [] }; },
+  };
+  const env = {
+    TELEGRAM_WEBHOOK_SECRET: "webhook-test",
+    TELEGRAM_BOT_TOKEN: "test-only-token",
+    DB: {
+      prepare() { return { ...statement }; },
+      async batch() { return []; },
+    },
+  };
+  const response = await worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "webhook-test" },
+    body: JSON.stringify({
+      update_id: 10,
+      message: { from: { id: 42, first_name: "Test" }, chat: { id: 42 }, text: "/start" },
+    }),
+  }), env);
+
+  assert.equal(response.status, 200);
+  assert.match(telegramMessage.text, /^Welcome to FUTURE FACTORY/);
+  assert.doesNotMatch(telegramMessage.text, /[\u0400-\u04FF]/u);
+  const buttonLabels = telegramMessage.reply_markup.inline_keyboard.flat().map((button) => button.text).join(" ");
+  assert.doesNotMatch(buttonLabels, /[\u0400-\u04FF]/u);
+
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /[\u0400-\u04FF]/u);
 });

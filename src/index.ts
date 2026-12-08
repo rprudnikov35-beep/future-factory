@@ -105,12 +105,12 @@ function menuKeyboard(): MessageOptions {
     reply_markup: {
       inline_keyboard: [
         [
-          { text: "🔭 Події та прогнози", callback_data: "events" },
-          { text: "💡 Ініціативи", callback_data: "initiatives" },
+          { text: "🔭 Events & Predictions", callback_data: "events" },
+          { text: "💡 Initiatives", callback_data: "initiatives" },
         ],
-        [{ text: "🎯 Місії", callback_data: "missions" }],
-        [{ text: "📣 Запросити учасника", callback_data: "invite" }],
-        [{ text: "⭐ Мої бали", callback_data: "points" }],
+        [{ text: "🎯 Missions", callback_data: "missions" }],
+        [{ text: "📣 Invite someone", callback_data: "invite" }],
+        [{ text: "⭐ My points", callback_data: "points" }],
       ],
     },
   };
@@ -119,15 +119,15 @@ function menuKeyboard(): MessageOptions {
 async function showInvite(env: Env, token: string, chatId: number, telegramUserId: number): Promise<void> {
   const username = env.TELEGRAM_BOT_USERNAME?.replace(/^@/, "").trim();
   if (!username) {
-    await sendMessage(token, chatId, "Посилання-запрошення ще не налаштоване. Адміністратор має додати публічне ім’я бота до конфігурації.");
+    await sendMessage(token, chatId, "Invite links are not set up yet. An admin needs to add the bot's public username to the configuration.");
     return;
   }
   const botLink = `https://t.me/${username}?start=ref_${telegramUserId}`;
-  const channelLine = env.TELEGRAM_CHANNEL_URL ? `\nКанал: ${env.TELEGRAM_CHANNEL_URL}` : "";
+  const channelLine = env.TELEGRAM_CHANNEL_URL ? `\nChannel: ${env.TELEGRAM_CHANNEL_URL}` : "";
   await sendMessage(
     token,
     chatId,
-    `Запроси людину, якій цікаво перевіряти прогнози й створювати корисні речі:\n${botLink}${channelLine}\n\nКоли новий учасник зробить перший прогноз, тобі нарахується 10 FP. Нагорода одноразова; власні й повторні акаунти не зараховуються.`,
+    `Invite someone who wants to test forecasts and build useful things:\n${botLink}${channelLine}\n\nEarn 10 FP when a new participant makes their first forecast. The reward is one-time; self-referrals and repeat accounts do not count.`,
   );
 }
 
@@ -153,15 +153,15 @@ async function showEvents(env: Env, token: string, chatId: number): Promise<void
   const events = result.results ?? [];
 
   if (events.length === 0) {
-    await sendMessage(token, chatId, "Зараз немає відкритих подій. Спробуй пізніше.", menuKeyboard());
+    await sendMessage(token, chatId, "There are no open events right now. Check back soon.", menuKeyboard());
     return;
   }
 
   const keyboard = events.map((event) => [
     { text: event.title.slice(0, 60), callback_data: `event:${event.id}` },
   ]);
-  keyboard.push([{ text: "↩️ До меню", callback_data: "menu" }]);
-  await sendMessage(token, chatId, "Відкриті події — обери одну, щоб переглянути й залишити прогноз:", {
+  keyboard.push([{ text: "↩️ Main menu", callback_data: "menu" }]);
+  await sendMessage(token, chatId, "Open events — choose one to review and forecast:", {
     reply_markup: { inline_keyboard: keyboard },
   });
 }
@@ -174,7 +174,7 @@ async function showEvent(env: Env, token: string, chatId: number, eventId: numbe
     .first<EventRow>();
 
   if (!event) {
-    await sendMessage(token, chatId, "Ця подія недоступна або вже закрита.", menuKeyboard());
+    await sendMessage(token, chatId, "This event is unavailable or closed.", menuKeyboard());
     return;
   }
 
@@ -182,8 +182,8 @@ async function showEvent(env: Env, token: string, chatId: number, eventId: numbe
   await sendMessage(
     token,
     chatId,
-    `${event.title}${description}\n\nЗапиши ймовірність і аргумент:\n/predict ${event.slug} | 70 | так, бо ...\n\nПерший прогноз дає +5 FP; після завершення події точність принесе до +50 FP.`,
-    { reply_markup: { inline_keyboard: [[{ text: "↩️ До подій", callback_data: "events" }]] } },
+    `${event.title}${description}\n\nSubmit your probability and rationale:\n/predict ${event.slug} | 70 | I think so because...\n\nYour first forecast earns +5 FP. After the event resolves, accuracy earns up to +50 FP.`,
+    { reply_markup: { inline_keyboard: [[{ text: "↩️ Back to events", callback_data: "events" }]] } },
   );
 }
 
@@ -194,7 +194,7 @@ async function showInitiatives(env: Env, token: string, chatId: number): Promise
   const initiatives = result.results ?? [];
 
   if (initiatives.length === 0) {
-    await sendMessage(token, chatId, "Поки немає опублікованих ініціатив.", menuKeyboard());
+    await sendMessage(token, chatId, "There are no published initiatives yet.", menuKeyboard());
     return;
   }
 
@@ -204,7 +204,7 @@ async function showInitiatives(env: Env, token: string, chatId: number): Promise
       return `${index + 1}. ${initiative.title}${description}`;
     })
     .join("\n\n");
-  await sendMessage(token, chatId, `Ініціативи спільноти:\n\n${text}`, menuKeyboard());
+  await sendMessage(token, chatId, `Community initiatives:\n\n${text}`, menuKeyboard());
 }
 
 async function showMissions(env: Env, token: string, chatId: number): Promise<void> {
@@ -214,15 +214,15 @@ async function showMissions(env: Env, token: string, chatId: number): Promise<vo
   const missions = result.results ?? [];
 
   if (missions.length === 0) {
-    await sendMessage(token, chatId, "Поки немає відкритих місій. Перевір пізніше.", menuKeyboard());
+    await sendMessage(token, chatId, "There are no open missions right now. Check back soon.", menuKeyboard());
     return;
   }
 
   const keyboard = missions.map((mission) => [
     { text: `${mission.title.slice(0, 48)} · ${mission.points_reward} ⭐`, callback_data: `mission:${mission.id}` },
   ]);
-  keyboard.push([{ text: "↩️ До меню", callback_data: "menu" }]);
-  await sendMessage(token, chatId, "Відкриті місії — обери одну, щоб переглянути умови:", {
+  keyboard.push([{ text: "↩️ Main menu", callback_data: "menu" }]);
+  await sendMessage(token, chatId, "Open missions — choose one to view the details:", {
     reply_markup: { inline_keyboard: keyboard },
   });
 }
@@ -234,16 +234,16 @@ async function showMission(env: Env, token: string, chatId: number, missionId: n
     .bind(missionId)
     .first<MissionRow>();
   if (!mission) {
-    await sendMessage(token, chatId, "Ця місія недоступна або вже закрита.", menuKeyboard());
+    await sendMessage(token, chatId, "This mission is unavailable or closed.", menuKeyboard());
     return;
   }
 
   const description = mission.description ? `\n\n${mission.description}` : "";
-  await sendMessage(token, chatId, `${mission.title}${description}\n\nНагорода: ${mission.points_reward} балів.`, {
+  await sendMessage(token, chatId, `${mission.title}${description}\n\nReward: ${mission.points_reward} FP.`, {
     reply_markup: {
       inline_keyboard: [
-        [{ text: "Приєднатися", callback_data: `join_mission:${mission.id}` }],
-        [{ text: "↩️ До місій", callback_data: "missions" }],
+        [{ text: "Join mission", callback_data: `join_mission:${mission.id}` }],
+        [{ text: "↩️ Back to missions", callback_data: "missions" }],
       ],
     },
   });
@@ -262,7 +262,7 @@ async function joinMission(
     .bind(missionId)
     .first<{ id: number; slug: string; title: string }>();
   if (!mission) {
-    await sendMessage(token, chatId, "Ця місія недоступна або вже закрита.");
+    await sendMessage(token, chatId, "This mission is unavailable or closed.");
     return;
   }
 
@@ -270,7 +270,7 @@ async function joinMission(
     .bind(telegramUserId)
     .first<{ id: number }>();
   if (!user) {
-    await sendMessage(token, chatId, "Надішли /start, щоб створити профіль, і спробуй ще раз.");
+    await sendMessage(token, chatId, "Send /start to create your profile, then try again.");
     return;
   }
 
@@ -280,14 +280,14 @@ async function joinMission(
     .bind(mission.id, user.id)
     .run();
   if (joined.meta.changes === 0) {
-    await sendMessage(token, chatId, `Ти вже приєднався до місії «${mission.title}».`);
+    await sendMessage(token, chatId, `You have already joined “${mission.title}”.`);
     return;
   }
 
   await sendMessage(
     token,
     chatId,
-    `Ти приєднався до місії «${mission.title}» ✅\nКоли виконаєш її, надішли:\n/mission_submit ${mission.slug} | короткий опис результату`,
+    `You joined “${mission.title}” ✅\nWhen you finish, submit:\n/mission_submit ${mission.slug} | brief description of your result`,
   );
 }
 
@@ -302,11 +302,11 @@ async function submitMission(
   const slug = parts.shift()?.trim();
   const submission = parts.join("|").trim();
   if (!slug || !submission) {
-    await sendMessage(token, chatId, "Формат:\n/mission_submit код-місії | що вдалося зробити");
+    await sendMessage(token, chatId, "Format:\n/mission_submit mission-slug | what you accomplished");
     return;
   }
   if (submission.length > 2000) {
-    await sendMessage(token, chatId, "Скороти опис результату до 2000 символів і спробуй ще раз.");
+    await sendMessage(token, chatId, "Please shorten your submission to 2,000 characters and try again.");
     return;
   }
 
@@ -320,15 +320,15 @@ async function submitMission(
     .bind(slug, telegramUserId)
     .first<{ id: number; status: string; title: string }>();
   if (!member) {
-    await sendMessage(token, chatId, "Не знайшов твоєї активної участі в цій місії. Спершу приєднайся через /missions.");
+    await sendMessage(token, chatId, "You are not registered for this mission. Join it first with /missions.");
     return;
   }
   if (member.status === "approved") {
-    await sendMessage(token, chatId, "Цю місію вже зараховано. Дякую за внесок!");
+    await sendMessage(token, chatId, "This mission has already been approved. Thank you for contributing!");
     return;
   }
   if (member.status === "submitted") {
-    await sendMessage(token, chatId, "Твою роботу вже надіслано адміністратору на перевірку.");
+    await sendMessage(token, chatId, "Your submission is already with an admin for review.");
     return;
   }
 
@@ -337,7 +337,7 @@ async function submitMission(
   )
     .bind(submission, member.id)
     .run();
-  await sendMessage(token, chatId, `Результат для місії «${member.title}» надіслано на перевірку ✅`);
+  await sendMessage(token, chatId, `Your submission for “${member.title}” has been sent for review ✅`);
 }
 
 async function savePrediction(
@@ -349,18 +349,18 @@ async function savePrediction(
 ): Promise<void> {
   const match = text.match(/^\/predict(?:@\w+)?\s+(\S+)\s*\|\s*(\d{1,3})\s*\|\s*([\s\S]+)$/i);
   if (!match) {
-    await sendMessage(token, chatId, "Формат прогнозу:\n/predict код-події | 0–100 | аргумент\n\nНаприклад: /predict ai-agent-2028 | 70 | Імовірно, бо...");
+    await sendMessage(token, chatId, "Forecast format:\n/predict event-slug | 0–100 | rationale\n\nExample: /predict ai-agent-2028 | 70 | Likely because...");
     return;
   }
 
   const [, slug, confidenceText, prediction] = match;
   const confidence = Number(confidenceText);
   if (confidence < 0 || confidence > 100) {
-    await sendMessage(token, chatId, "Ймовірність має бути від 0 до 100.");
+    await sendMessage(token, chatId, "Probability must be between 0 and 100.");
     return;
   }
   if (prediction.trim().length > 1200) {
-    await sendMessage(token, chatId, "Скороти прогноз до 1200 символів і спробуй ще раз.");
+    await sendMessage(token, chatId, "Please shorten your forecast to 1,200 characters and try again.");
     return;
   }
   const event = await env.DB.prepare(
@@ -370,7 +370,7 @@ async function savePrediction(
     .first<{ id: number }>();
 
   if (!event) {
-    await sendMessage(token, chatId, "Не знайшов відкриту подію з таким кодом. Переглянь доступні події командою /events.");
+    await sendMessage(token, chatId, "I couldn't find an open event with that slug. Check /events for the available events.");
     return;
   }
 
@@ -379,7 +379,7 @@ async function savePrediction(
     .first<{ id: number }>();
 
   if (!user) {
-    await sendMessage(token, chatId, "Не вдалося знайти твій профіль. Надішли /start і спробуй знову.");
+    await sendMessage(token, chatId, "I couldn't find your profile. Send /start and try again.");
     return;
   }
 
@@ -413,7 +413,7 @@ async function savePrediction(
   }
   await env.DB.batch(statements);
 
-  await sendMessage(token, chatId, `Прогноз записано: ${confidence}% ✅${priorForecast ? "" : "\nПерший прогноз: +5 FP."}\nЙого можна оновити до закриття події.`, menuKeyboard());
+  await sendMessage(token, chatId, `Forecast saved: ${confidence}% ✅${priorForecast ? "" : "\nFirst forecast: +5 FP."}\nYou can update it until the event closes.`, menuKeyboard());
 }
 
 async function recordVote(
@@ -426,11 +426,11 @@ async function recordVote(
   const [slug, ...choiceParts] = text.slice(text.indexOf(" ") + 1).split("|").map((part) => part.trim());
   const choice = choiceParts.join(" | ");
   if (!slug || !choice) {
-    await sendMessage(token, chatId, "Формат:\n/vote код-події | твій вибір");
+    await sendMessage(token, chatId, "Format:\n/vote event-slug | your choice");
     return;
   }
   if (choice.length > 500) {
-    await sendMessage(token, chatId, "Скороти варіант голосу до 500 символів і спробуй ще раз.");
+    await sendMessage(token, chatId, "Please shorten your vote to 500 characters and try again.");
     return;
   }
 
@@ -438,14 +438,14 @@ async function recordVote(
     .bind(slug)
     .first<{ id: number; title: string }>();
   if (!event) {
-    await sendMessage(token, chatId, "Не знайшов відкриту подію з таким кодом.");
+    await sendMessage(token, chatId, "I couldn't find an open event with that slug.");
     return;
   }
   const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
     .bind(telegramUserId)
     .first<{ id: number }>();
   if (!user) {
-    await sendMessage(token, chatId, "Надішли /start, щоб створити профіль, і спробуй ще раз.");
+    await sendMessage(token, chatId, "Send /start to create your profile, then try again.");
     return;
   }
 
@@ -457,20 +457,20 @@ async function recordVote(
   `)
     .bind(event.id, user.id, choice)
     .run();
-  await sendMessage(token, chatId, `Твій вибір для «${event.title}» записано ✅ Його можна оновити командою /vote.`);
+  await sendMessage(token, chatId, `Your choice for “${event.title}” has been saved ✅ You can update it with /vote.`);
 }
 
 async function showVoteResults(env: Env, token: string, chatId: number, text: string): Promise<void> {
   const slug = text.trim().split(/\s+/, 2)[1];
   if (!slug) {
-    await sendMessage(token, chatId, "Формат: /results код-події");
+    await sendMessage(token, chatId, "Format: /results event-slug");
     return;
   }
   const event = await env.DB.prepare("SELECT id, title FROM events WHERE slug = ?")
     .bind(slug)
     .first<{ id: number; title: string }>();
   if (!event) {
-    await sendMessage(token, chatId, "Не знайшов подію з таким кодом.");
+    await sendMessage(token, chatId, "I couldn't find an event with that slug.");
     return;
   }
   const result = await env.DB.prepare(`
@@ -485,11 +485,11 @@ async function showVoteResults(env: Env, token: string, chatId: number, text: st
     .all<{ choice: string; votes: number }>();
   const choices = result.results ?? [];
   if (choices.length === 0) {
-    await sendMessage(token, chatId, `Для «${event.title}» поки немає голосів.`);
+    await sendMessage(token, chatId, `There are no votes for “${event.title}” yet.`);
     return;
   }
   const summary = choices.map((choice) => `• ${choice.choice.slice(0, 200)} — ${choice.votes}`).join("\n");
-  await sendMessage(token, chatId, `Голоси за «${event.title}» (показано до 10 варіантів):\n${summary}`);
+  await sendMessage(token, chatId, `Votes for “${event.title}” (showing up to 10 choices):\n${summary}`);
 }
 
 async function proposeInitiative(
@@ -501,14 +501,14 @@ async function proposeInitiative(
 ): Promise<void> {
   const entry = parseAdminEntry(text);
   if (!entry) {
-    await sendMessage(token, chatId, "Формат:\n/propose код | назва | опис\n\nКод — латиницею, цифрами й дефісами.");
+    await sendMessage(token, chatId, "Format:\n/propose slug | title | description\n\nUse lowercase Latin letters, numbers, and hyphens for the slug.");
     return;
   }
   const existing = await env.DB.prepare("SELECT id FROM initiatives WHERE slug = ?")
     .bind(entry.slug)
     .first<{ id: number }>();
   if (existing) {
-    await sendMessage(token, chatId, "Цей код уже використаний. Обери інший.");
+    await sendMessage(token, chatId, "That slug is already in use. Choose another one.");
     return;
   }
   const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
@@ -522,7 +522,7 @@ async function proposeInitiative(
       "INSERT INTO audit_logs (actor_user_id, action, entity_type, details_json) VALUES (?, 'initiative.proposed', 'initiative', ?)",
     ).bind(user?.id ?? null, JSON.stringify({ slug: entry.slug, title: entry.title })),
   ]);
-  await sendMessage(token, chatId, `Ідею «${entry.title}» надіслано адміністраторам на розгляд ✅`);
+  await sendMessage(token, chatId, `Your idea “${entry.title}” has been sent to the admins for review ✅`);
 }
 
 function isAdmin(env: Env, telegramUserId: number, chatId: number): boolean {
@@ -561,7 +561,7 @@ async function createAdminEntry(
   kind: "event" | "initiative",
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    await sendMessage(token, chatId, "This command is for admins only.");
     return;
   }
 
@@ -571,7 +571,7 @@ async function createAdminEntry(
     await sendMessage(
       token,
       chatId,
-      `Формат:\n${command} код | назва | опис\n\nКод — латиницею, цифрами й дефісами. Опис можна пропустити.`,
+      `Format:\n${command} slug | title | description\n\nUse lowercase Latin letters, numbers, and hyphens for the slug. Description is optional.`,
     );
     return;
   }
@@ -581,7 +581,7 @@ async function createAdminEntry(
     .bind(entry.slug)
     .first<{ id: number }>();
   if (existing) {
-    await sendMessage(token, chatId, `Код «${entry.slug}» уже використано. Обери інший код.`);
+    await sendMessage(token, chatId, `The slug “${entry.slug}” is already in use. Choose another one.`);
     return;
   }
 
@@ -611,7 +611,7 @@ async function createAdminEntry(
     ),
   ]);
 
-  const label = kind === "event" ? "Подію створено й відкрито" : "Ініціативу створено й опубліковано";
+  const label = kind === "event" ? "Event created and opened" : "Initiative created and published";
   await sendMessage(token, chatId, `${label}: ${entry.title} ✅`);
 }
 
@@ -623,7 +623,7 @@ async function createAdminMission(
   text: string,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    await sendMessage(token, chatId, "This command is for admins only.");
     return;
   }
 
@@ -648,7 +648,7 @@ async function createAdminMission(
     await sendMessage(
       token,
       chatId,
-      "Формат:\n/mission_add код | назва | опис | бали\n\nКод — латиницею, цифрами й дефісами; бали — ціле число від 0 до 10000.",
+      "Format:\n/mission_add slug | title | description | FP\n\nUse lowercase Latin letters, numbers, and hyphens for the slug. FP must be a whole number from 0 to 10,000.",
     );
     return;
   }
@@ -657,7 +657,7 @@ async function createAdminMission(
     .bind(slug)
     .first<{ id: number }>();
   if (existing) {
-    await sendMessage(token, chatId, `Код «${slug}» уже використано. Обери інший код.`);
+    await sendMessage(token, chatId, `The slug “${slug}” is already in use. Choose another one.`);
     return;
   }
 
@@ -672,7 +672,7 @@ async function createAdminMission(
       "INSERT INTO audit_logs (actor_user_id, action, entity_type, details_json) VALUES (?, 'admin.create_mission', 'mission', ?)",
     ).bind(actor?.id ?? null, JSON.stringify({ slug, title, points_reward: points })),
   ]);
-  await sendMessage(token, chatId, `Місію створено й відкрито: ${title} (${points} балів) ✅`);
+  await sendMessage(token, chatId, `Mission created and opened: ${title} (${points} FP) ✅`);
 }
 
 async function reviewMission(
@@ -683,7 +683,7 @@ async function reviewMission(
   text: string,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    await sendMessage(token, chatId, "This command is for admins only.");
     return;
   }
 
@@ -701,7 +701,7 @@ async function reviewMission(
     await sendMessage(
       token,
       chatId,
-      "Формат:\n/mission_review код-місії | Telegram ID учасника | approve або reject",
+      "Format:\n/mission_review mission-slug | participant Telegram ID | approve or reject",
     );
     return;
   }
@@ -716,7 +716,7 @@ async function reviewMission(
     .bind(slug, targetTelegramId)
     .first<{ member_id: number; user_id: number; mission_id: number; title: string; points_reward: number }>();
   if (!pending) {
-    await sendMessage(token, chatId, "Не знайшов поданої роботи для цієї місії та учасника.");
+    await sendMessage(token, chatId, "I couldn't find a submitted entry for that mission and participant.");
     return;
   }
 
@@ -761,9 +761,9 @@ async function reviewMission(
 
   const response =
     decision === "approve"
-      ? `Роботу зараховано. Учаснику нараховано ${pending.points_reward} балів ⭐`
-      : "Роботу повернуто на доопрацювання. Учасник зможе подати її повторно.";
-  await sendMessage(token, chatId, `${response}\nМісія: ${pending.title}`);
+      ? `Submission approved. ${pending.points_reward} FP awarded ⭐`
+      : "Submission returned for revision. The participant can submit it again.";
+  await sendMessage(token, chatId, `${response}\nMission: ${pending.title}`);
 }
 
 async function showMissionQueue(
@@ -773,7 +773,7 @@ async function showMissionQueue(
   telegramUserId: number,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна адміністраторам лише в особистому чаті з ботом.");
+    await sendMessage(token, chatId, "Admins can use this command only in a private chat with the bot.");
     return;
   }
   const result = await env.DB.prepare(`
@@ -793,18 +793,18 @@ async function showMissionQueue(
   }>();
   const submissions = result.results ?? [];
   if (submissions.length === 0) {
-    await sendMessage(token, chatId, "Немає робіт, що очікують перевірки.");
+    await sendMessage(token, chatId, "There are no submissions waiting for review.");
     return;
   }
 
   const text = submissions
     .map((submission, index) => {
-      const username = submission.username ? `@${submission.username}` : "без username";
+      const username = submission.username ? `@${submission.username}` : "no username";
       const work = (submission.submission_text ?? "").slice(0, 250);
-      return `${index + 1}. ${submission.title} (${submission.slug})\nУчасник: ${submission.telegram_user_id}, ${username}\nРезультат: ${work}\nПеревірка: /mission_review ${submission.slug} | ${submission.telegram_user_id} | approve або reject`;
+      return `${index + 1}. ${submission.title} (${submission.slug})\nParticipant: ${submission.telegram_user_id}, ${username}\nSubmission: ${work}\nReview: /mission_review ${submission.slug} | ${submission.telegram_user_id} | approve or reject`;
     })
     .join("\n\n");
-  await sendMessage(token, chatId, `Роботи на перевірку:\n\n${text}`);
+  await sendMessage(token, chatId, `Submissions for review:\n\n${text}`);
 }
 
 async function reviewInitiative(
@@ -815,7 +815,7 @@ async function reviewInitiative(
   text: string,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    await sendMessage(token, chatId, "This command is for admins only.");
     return;
   }
   const [slug, decision] = text
@@ -823,7 +823,7 @@ async function reviewInitiative(
     .split("|")
     .map((field) => field.trim());
   if (!slug || (decision !== "approve" && decision !== "reject")) {
-    await sendMessage(token, chatId, "Формат:\n/initiative_review код | approve або reject");
+    await sendMessage(token, chatId, "Format:\n/initiative_review slug | approve or reject");
     return;
   }
 
@@ -833,7 +833,7 @@ async function reviewInitiative(
     .bind(slug)
     .first<{ id: number; title: string }>();
   if (!initiative) {
-    await sendMessage(token, chatId, "Не знайшов пропозицію з таким кодом на розгляді.");
+    await sendMessage(token, chatId, "I couldn't find a proposal with that slug awaiting review.");
     return;
   }
   const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
@@ -851,8 +851,8 @@ async function reviewInitiative(
     token,
     chatId,
     decision === "approve"
-      ? `Ініціативу «${initiative.title}» схвалено й опубліковано ✅`
-      : `Ініціативу «${initiative.title}» відхилено.`,
+      ? `Initiative “${initiative.title}” approved and published ✅`
+      : `Initiative “${initiative.title}” rejected.`,
   );
 }
 
@@ -863,7 +863,7 @@ async function showInitiativeQueue(
   telegramUserId: number,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна адміністраторам лише в особистому чаті з ботом.");
+    await sendMessage(token, chatId, "Admins can use this command only in a private chat with the bot.");
     return;
   }
   const result = await env.DB.prepare(`
@@ -882,17 +882,17 @@ async function showInitiativeQueue(
   }>();
   const proposals = result.results ?? [];
   if (proposals.length === 0) {
-    await sendMessage(token, chatId, "Немає нових пропозицій ініціатив.");
+    await sendMessage(token, chatId, "There are no new initiative proposals.");
     return;
   }
   const text = proposals
     .map((proposal, index) => {
-      const author = proposal.username ? `@${proposal.username}` : proposal.telegram_user_id ?? "невідомий автор";
+      const author = proposal.username ? `@${proposal.username}` : proposal.telegram_user_id ?? "unknown author";
       const description = proposal.description ? `\n${proposal.description.slice(0, 300)}` : "";
-      return `${index + 1}. ${proposal.title} (${proposal.slug})${description}\nАвтор: ${author}\n/initiative_review ${proposal.slug} | approve або reject`;
+      return `${index + 1}. ${proposal.title} (${proposal.slug})${description}\nAuthor: ${author}\n/initiative_review ${proposal.slug} | approve or reject`;
     })
     .join("\n\n");
-  await sendMessage(token, chatId, `Пропозиції на розгляд:\n\n${text}`);
+  await sendMessage(token, chatId, `Proposals for review:\n\n${text}`);
 }
 
 async function resolveEvent(
@@ -903,7 +903,7 @@ async function resolveEvent(
   text: string,
 ): Promise<void> {
   if (!isAdmin(env, telegramUserId, chatId)) {
-    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    await sendMessage(token, chatId, "This command is for admins only.");
     return;
   }
   const [slug, outcomeRaw, source, ...notesParts] = text
@@ -912,21 +912,21 @@ async function resolveEvent(
     .map((field) => field.trim());
   const outcome = outcomeRaw?.toLowerCase();
   if (!slug || !outcome || !["yes", "no"].includes(outcome)) {
-    await sendMessage(token, chatId, "Формат:\n/event_resolve код-події | yes або no | URL-джерела | примітки");
+    await sendMessage(token, chatId, "Format:\n/event_resolve event-slug | yes or no | source URL | notes");
     return;
   }
   const event = await env.DB.prepare("SELECT id, title, status FROM events WHERE slug = ?")
     .bind(slug)
     .first<{ id: number; title: string; status: string }>();
   if (!event || (event.status !== "open" && event.status !== "locked")) {
-    await sendMessage(token, chatId, "Подію не знайдено або її вже закрито.");
+    await sendMessage(token, chatId, "Event not found or already closed.");
     return;
   }
   const existingResult = await env.DB.prepare("SELECT id FROM event_results WHERE event_id = ?")
     .bind(event.id)
     .first<{ id: number }>();
   if (existingResult) {
-    await sendMessage(token, chatId, "Для цієї події результат уже зафіксовано.");
+    await sendMessage(token, chatId, "A result has already been recorded for this event.");
     return;
   }
   const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
@@ -952,7 +952,7 @@ async function resolveEvent(
         AND ROUND(50 * (1 - (p.confidence / 100.0 - ?) * (p.confidence / 100.0 - ?))) > 0
     `).bind(outcomeValue, outcomeValue, actor?.id ?? null, event.id, outcomeValue, outcomeValue),
   ]);
-  await sendMessage(token, chatId, `Результат для «${event.title}» зафіксовано (${outcome.toUpperCase()}). Прогнози оцінено за точністю ймовірності, максимум 50 FP. Подію закрито ✅`);
+  await sendMessage(token, chatId, `Result for “${event.title}” recorded (${outcome.toUpperCase()}). Forecasts scored for probability accuracy, up to 50 FP. Event closed ✅`);
 }
 
 async function handleCommand(
@@ -998,13 +998,13 @@ async function handleCommand(
   }
   if (command === "/admin_help") {
     if (!isAdmin(env, telegramUserId, chatId)) {
-      await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+      await sendMessage(token, chatId, "This command is for admins only.");
       return;
     }
     await sendMessage(
       token,
       chatId,
-      "Команди адміністратора:\n/event_add код | назва | опис — створити відкриту подію\n/event_resolve код | підсумок | джерело | примітки — закрити подію\n/initiative_add код | назва | опис — опублікувати ініціативу\n/initiative_queue — список пропозицій\n/initiative_review код | approve або reject — розглянути ідею учасника\n/mission_add код | назва | опис | бали — відкрити місію\n/mission_queue — переглянути подані роботи\n/mission_review код | Telegram ID | approve або reject — перевірити роботу\n\nКоманди адміністратора працюють лише в особистому чаті з ботом.",
+      "Admin commands:\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
     );
     return;
   }
@@ -1015,7 +1015,7 @@ async function handleCommand(
       await sendMessage(
         token,
         chatId,
-        "Ласкаво просимо до FUTURE FACTORY — Predict · Influence · Create.\n\nЗроби прогноз із власною ймовірністю, допоможи перевірити ідеї спільноти або долучись до місії. FP — це внутрішній рейтинг внеску, не гроші й не токен.\n\nПочни з відкритих прогнозів:",
+        "Welcome to FUTURE FACTORY — Predict · Influence · Create.\n\nMake a forecast with your own probability, help evaluate community ideas, or join a mission. FP is an internal contribution score, not money or a token.\n\nStart with open forecasts:",
         menuKeyboard(),
       );
       return;
@@ -1026,15 +1026,15 @@ async function handleCommand(
       await sendMessage(
         token,
         chatId,
-        "Команди бота:\n/start — головне меню\n/events — відкриті події\n/predict код | 0–100 | аргумент — прогноз із ймовірністю\n/vote код-події | вибір — зберегти або оновити голос\n/results код-події — підсумок голосів\n/initiatives — ініціативи спільноти\n/propose код | назва | опис — запропонувати ініціативу\n/missions — відкриті місії\n/join код-місії — приєднатися\n/mission_submit код-місії | результат — подати роботу\n/invite — персональне посилання-запрошення (+10 FP за нового активного учасника)\n/points — баланс FP\n/myid — показати свій Telegram ID\n/help — ця довідка",
+        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
         menuKeyboard(),
       );
       return;
     case "/menu":
-      await sendMessage(token, chatId, "Головне меню:", menuKeyboard());
+      await sendMessage(token, chatId, "Main menu:", menuKeyboard());
       return;
     case "/myid":
-      await sendMessage(token, chatId, `Твій Telegram ID: ${telegramUserId}`);
+      await sendMessage(token, chatId, `Your Telegram ID: ${telegramUserId}`);
       return;
     case "/events":
       await showEvents(env, token, chatId);
@@ -1051,14 +1051,14 @@ async function handleCommand(
     case "/join": {
       const slug = text.trim().split(/\s+/, 2)[1];
       if (!slug) {
-        await sendMessage(token, chatId, "Формат: /join код-місії");
+        await sendMessage(token, chatId, "Format: /join mission-slug");
         return;
       }
       const mission = await env.DB.prepare("SELECT id FROM missions WHERE slug = ? AND status = 'open'")
         .bind(slug)
         .first<{ id: number }>();
       if (!mission) {
-        await sendMessage(token, chatId, "Не знайшов відкриту місію з таким кодом.");
+        await sendMessage(token, chatId, "I couldn't find an open mission with that slug.");
         return;
       }
       await joinMission(env, token, chatId, telegramUserId, mission.id);
@@ -1073,7 +1073,7 @@ async function handleCommand(
       )
         .bind(telegramUserId)
         .first<{ points: number }>();
-      await sendMessage(token, chatId, `Твій баланс: ${result?.points ?? 0} балів ⭐`, menuKeyboard());
+      await sendMessage(token, chatId, `Your balance: ${result?.points ?? 0} FP ⭐`, menuKeyboard());
       return;
     }
     case "/predict":
@@ -1086,7 +1086,7 @@ async function handleCommand(
       await showVoteResults(env, token, chatId, text.trim());
       return;
     default:
-      await sendMessage(token, chatId, "Не впізнав команду. Надішли /help, щоб побачити доступні команди.", menuKeyboard());
+      await sendMessage(token, chatId, "I don't recognize that command. Send /help to see what you can do.", menuKeyboard());
   }
 }
 
@@ -1101,7 +1101,7 @@ async function handleCallback(
 
   switch (callback.data) {
     case "menu":
-      await sendMessage(token, chatId, "Головне меню:", menuKeyboard());
+      await sendMessage(token, chatId, "Main menu:", menuKeyboard());
       return;
     case "events":
       await showEvents(env, token, chatId);
@@ -1118,7 +1118,7 @@ async function handleCallback(
       )
         .bind(callback.from.id)
         .first<{ points: number }>();
-      await sendMessage(token, chatId, `Твій баланс: ${result?.points ?? 0} балів ⭐`, menuKeyboard());
+      await sendMessage(token, chatId, `Your balance: ${result?.points ?? 0} FP ⭐`, menuKeyboard());
       return;
     }
     case "invite":
