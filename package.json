@@ -1,0 +1,25 @@
+{
+  "name": "future-factory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "webhook:set": "node scripts/set-webhook.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "db:local": "wrangler d1 migrations apply future-factory-db --local",
+    "db:remote": "wrangler d1 migrations apply future-factory-db --remote",
+    "db:seed:local": "wrangler d1 execute future-factory-db --local --file=db/seed.sql",
+    "db:seed:remote": "wrangler d1 execute future-factory-db --remote --file=db/seed.sql",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.52.0"
+  }
+}

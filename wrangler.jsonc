@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "future-factory",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "future-factory-db",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "db/migrations"
+    }
+  ]
+}

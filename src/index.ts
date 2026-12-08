@@ -1,0 +1,1237 @@
+interface Env {
+  DB: D1Database;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_ADMIN_IDS?: string;
+  TELEGRAM_BOT_USERNAME?: string;
+  TELEGRAM_CHANNEL_URL?: string;
+}
+
+interface TelegramUser {
+  id: number;
+  is_bot?: boolean;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+  language_code?: string;
+}
+
+interface TelegramChat {
+  id: number;
+}
+
+interface TelegramMessage {
+  from?: TelegramUser;
+  chat: TelegramChat;
+  text?: string;
+}
+
+interface TelegramCallbackQuery {
+  id: string;
+  from: TelegramUser;
+  data?: string;
+  message?: TelegramMessage;
+}
+
+interface TelegramUpdate {
+  update_id: number;
+  message?: TelegramMessage;
+  edited_message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
+  [key: string]: unknown;
+}
+
+interface InlineKeyboardButton {
+  text: string;
+  callback_data: string;
+}
+
+interface MessageOptions {
+  reply_markup?: { inline_keyboard: InlineKeyboardButton[][] };
+}
+
+interface EventRow {
+  id: number;
+  slug: string;
+  title: string;
+  description: string | null;
+}
+
+interface InitiativeRow {
+  slug: string;
+  title: string;
+  description: string | null;
+}
+
+interface MissionRow {
+  id: number;
+  slug: string;
+  title: string;
+  description: string | null;
+  points_reward: number;
+}
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+
+async function telegramApi<T>(token: string, method: string, body: unknown): Promise<T> {
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) throw new Error(`Telegram API request failed (${response.status})`);
+
+  const result = (await response.json()) as { ok: boolean; result: T };
+  if (!result.ok) throw new Error("Telegram API rejected the request");
+  return result.result;
+}
+
+function sendMessage(
+  token: string,
+  chatId: number,
+  text: string,
+  options?: MessageOptions,
+): Promise<unknown> {
+  return telegramApi(token, "sendMessage", { chat_id: chatId, text, ...options });
+}
+
+function menuKeyboard(): MessageOptions {
+  return {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "🔭 Події та прогнози", callback_data: "events" },
+          { text: "💡 Ініціативи", callback_data: "initiatives" },
+        ],
+        [{ text: "🎯 Місії", callback_data: "missions" }],
+        [{ text: "📣 Запросити учасника", callback_data: "invite" }],
+        [{ text: "⭐ Мої бали", callback_data: "points" }],
+      ],
+    },
+  };
+}
+
+async function showInvite(env: Env, token: string, chatId: number, telegramUserId: number): Promise<void> {
+  const username = env.TELEGRAM_BOT_USERNAME?.replace(/^@/, "").trim();
+  if (!username) {
+    await sendMessage(token, chatId, "Посилання-запрошення ще не налаштоване. Адміністратор має додати публічне ім’я бота до конфігурації.");
+    return;
+  }
+  const botLink = `https://t.me/${username}?start=ref_${telegramUserId}`;
+  const channelLine = env.TELEGRAM_CHANNEL_URL ? `\nКанал: ${env.TELEGRAM_CHANNEL_URL}` : "";
+  await sendMessage(
+    token,
+    chatId,
+    `Запроси людину, якій цікаво перевіряти прогнози й створювати корисні речі:\n${botLink}${channelLine}\n\nКоли новий учасник зробить перший прогноз, тобі нарахується 10 FP. Нагорода одноразова; власні й повторні акаунти не зараховуються.`,
+  );
+}
+
+async function recordReferral(env: Env, telegramUserId: number, startPayload: string | undefined): Promise<void> {
+  const match = startPayload?.match(/^ref_([1-9]\d{0,18})$/);
+  if (!match) return;
+  const inviterTelegramId = Number(match[1]);
+  if (!Number.isSafeInteger(inviterTelegramId) || inviterTelegramId === telegramUserId) return;
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO referrals (inviter_user_id, invited_user_id)
+    SELECT inviter.id, invited.id
+    FROM users inviter, users invited
+    WHERE inviter.telegram_user_id = ? AND invited.telegram_user_id = ?
+      AND inviter.id <> invited.id
+      AND julianday(invited.created_at) >= julianday('now', '-5 minutes')
+  `).bind(inviterTelegramId, telegramUserId).run();
+}
+
+async function showEvents(env: Env, token: string, chatId: number): Promise<void> {
+  const result = await env.DB.prepare(
+    "SELECT id, slug, title, description FROM events WHERE status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ORDER BY starts_at IS NULL, starts_at LIMIT 10",
+  ).all<EventRow>();
+  const events = result.results ?? [];
+
+  if (events.length === 0) {
+    await sendMessage(token, chatId, "Зараз немає відкритих подій. Спробуй пізніше.", menuKeyboard());
+    return;
+  }
+
+  const keyboard = events.map((event) => [
+    { text: event.title.slice(0, 60), callback_data: `event:${event.id}` },
+  ]);
+  keyboard.push([{ text: "↩️ До меню", callback_data: "menu" }]);
+  await sendMessage(token, chatId, "Відкриті події — обери одну, щоб переглянути й залишити прогноз:", {
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function showEvent(env: Env, token: string, chatId: number, eventId: number): Promise<void> {
+  const event = await env.DB.prepare(
+    "SELECT id, slug, title, description FROM events WHERE id = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+  )
+    .bind(eventId)
+    .first<EventRow>();
+
+  if (!event) {
+    await sendMessage(token, chatId, "Ця подія недоступна або вже закрита.", menuKeyboard());
+    return;
+  }
+
+  const description = event.description ? `\n\n${event.description}` : "";
+  await sendMessage(
+    token,
+    chatId,
+    `${event.title}${description}\n\nЗапиши ймовірність і аргумент:\n/predict ${event.slug} | 70 | так, бо ...\n\nПерший прогноз дає +5 FP; після завершення події точність принесе до +50 FP.`,
+    { reply_markup: { inline_keyboard: [[{ text: "↩️ До подій", callback_data: "events" }]] } },
+  );
+}
+
+async function showInitiatives(env: Env, token: string, chatId: number): Promise<void> {
+  const result = await env.DB.prepare(
+    "SELECT slug, title, description FROM initiatives WHERE status IN ('approved', 'active') ORDER BY created_at DESC LIMIT 5",
+  ).all<InitiativeRow>();
+  const initiatives = result.results ?? [];
+
+  if (initiatives.length === 0) {
+    await sendMessage(token, chatId, "Поки немає опублікованих ініціатив.", menuKeyboard());
+    return;
+  }
+
+  const text = initiatives
+    .map((initiative, index) => {
+      const description = initiative.description ? `\n${initiative.description.slice(0, 500)}` : "";
+      return `${index + 1}. ${initiative.title}${description}`;
+    })
+    .join("\n\n");
+  await sendMessage(token, chatId, `Ініціативи спільноти:\n\n${text}`, menuKeyboard());
+}
+
+async function showMissions(env: Env, token: string, chatId: number): Promise<void> {
+  const result = await env.DB.prepare(
+    "SELECT id, slug, title, description, points_reward FROM missions WHERE status = 'open' ORDER BY created_at DESC LIMIT 10",
+  ).all<MissionRow>();
+  const missions = result.results ?? [];
+
+  if (missions.length === 0) {
+    await sendMessage(token, chatId, "Поки немає відкритих місій. Перевір пізніше.", menuKeyboard());
+    return;
+  }
+
+  const keyboard = missions.map((mission) => [
+    { text: `${mission.title.slice(0, 48)} · ${mission.points_reward} ⭐`, callback_data: `mission:${mission.id}` },
+  ]);
+  keyboard.push([{ text: "↩️ До меню", callback_data: "menu" }]);
+  await sendMessage(token, chatId, "Відкриті місії — обери одну, щоб переглянути умови:", {
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function showMission(env: Env, token: string, chatId: number, missionId: number): Promise<void> {
+  const mission = await env.DB.prepare(
+    "SELECT id, slug, title, description, points_reward FROM missions WHERE id = ? AND status = 'open'",
+  )
+    .bind(missionId)
+    .first<MissionRow>();
+  if (!mission) {
+    await sendMessage(token, chatId, "Ця місія недоступна або вже закрита.", menuKeyboard());
+    return;
+  }
+
+  const description = mission.description ? `\n\n${mission.description}` : "";
+  await sendMessage(token, chatId, `${mission.title}${description}\n\nНагорода: ${mission.points_reward} балів.`, {
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: "Приєднатися", callback_data: `join_mission:${mission.id}` }],
+        [{ text: "↩️ До місій", callback_data: "missions" }],
+      ],
+    },
+  });
+}
+
+async function joinMission(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  missionId: number,
+): Promise<void> {
+  const mission = await env.DB.prepare(
+    "SELECT id, slug, title FROM missions WHERE id = ? AND status = 'open'",
+  )
+    .bind(missionId)
+    .first<{ id: number; slug: string; title: string }>();
+  if (!mission) {
+    await sendMessage(token, chatId, "Ця місія недоступна або вже закрита.");
+    return;
+  }
+
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  if (!user) {
+    await sendMessage(token, chatId, "Надішли /start, щоб створити профіль, і спробуй ще раз.");
+    return;
+  }
+
+  const joined = await env.DB.prepare(
+    "INSERT OR IGNORE INTO mission_members (mission_id, user_id) VALUES (?, ?)",
+  )
+    .bind(mission.id, user.id)
+    .run();
+  if (joined.meta.changes === 0) {
+    await sendMessage(token, chatId, `Ти вже приєднався до місії «${mission.title}».`);
+    return;
+  }
+
+  await sendMessage(
+    token,
+    chatId,
+    `Ти приєднався до місії «${mission.title}» ✅\nКоли виконаєш її, надішли:\n/mission_submit ${mission.slug} | короткий опис результату`,
+  );
+}
+
+async function submitMission(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  const parts = text.slice(text.indexOf(" ") + 1).split("|");
+  const slug = parts.shift()?.trim();
+  const submission = parts.join("|").trim();
+  if (!slug || !submission) {
+    await sendMessage(token, chatId, "Формат:\n/mission_submit код-місії | що вдалося зробити");
+    return;
+  }
+  if (submission.length > 2000) {
+    await sendMessage(token, chatId, "Скороти опис результату до 2000 символів і спробуй ще раз.");
+    return;
+  }
+
+  const member = await env.DB.prepare(`
+    SELECT mm.id, mm.status, m.title
+    FROM mission_members mm
+    JOIN missions m ON m.id = mm.mission_id
+    JOIN users u ON u.id = mm.user_id
+    WHERE m.slug = ? AND u.telegram_user_id = ? AND m.status = 'open'
+  `)
+    .bind(slug, telegramUserId)
+    .first<{ id: number; status: string; title: string }>();
+  if (!member) {
+    await sendMessage(token, chatId, "Не знайшов твоєї активної участі в цій місії. Спершу приєднайся через /missions.");
+    return;
+  }
+  if (member.status === "approved") {
+    await sendMessage(token, chatId, "Цю місію вже зараховано. Дякую за внесок!");
+    return;
+  }
+  if (member.status === "submitted") {
+    await sendMessage(token, chatId, "Твою роботу вже надіслано адміністратору на перевірку.");
+    return;
+  }
+
+  await env.DB.prepare(
+    "UPDATE mission_members SET status = 'submitted', submission_text = ?, completed_at = NULL WHERE id = ?",
+  )
+    .bind(submission, member.id)
+    .run();
+  await sendMessage(token, chatId, `Результат для місії «${member.title}» надіслано на перевірку ✅`);
+}
+
+async function savePrediction(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  const match = text.match(/^\/predict(?:@\w+)?\s+(\S+)\s*\|\s*(\d{1,3})\s*\|\s*([\s\S]+)$/i);
+  if (!match) {
+    await sendMessage(token, chatId, "Формат прогнозу:\n/predict код-події | 0–100 | аргумент\n\nНаприклад: /predict ai-agent-2028 | 70 | Імовірно, бо...");
+    return;
+  }
+
+  const [, slug, confidenceText, prediction] = match;
+  const confidence = Number(confidenceText);
+  if (confidence < 0 || confidence > 100) {
+    await sendMessage(token, chatId, "Ймовірність має бути від 0 до 100.");
+    return;
+  }
+  if (prediction.trim().length > 1200) {
+    await sendMessage(token, chatId, "Скороти прогноз до 1200 символів і спробуй ще раз.");
+    return;
+  }
+  const event = await env.DB.prepare(
+    "SELECT id FROM events WHERE slug = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+  )
+    .bind(slug)
+    .first<{ id: number }>();
+
+  if (!event) {
+    await sendMessage(token, chatId, "Не знайшов відкриту подію з таким кодом. Переглянь доступні події командою /events.");
+    return;
+  }
+
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+
+  if (!user) {
+    await sendMessage(token, chatId, "Не вдалося знайти твій профіль. Надішли /start і спробуй знову.");
+    return;
+  }
+
+  const priorForecast = await env.DB.prepare(
+    "SELECT id FROM predictions WHERE user_id = ? LIMIT 1",
+  ).bind(user.id).first<{ id: number }>();
+  const statements = [env.DB.prepare(`
+    INSERT INTO predictions (event_id, user_id, prediction, confidence)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(event_id, user_id) DO UPDATE SET
+      prediction = excluded.prediction,
+      confidence = excluded.confidence,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  `).bind(event.id, user.id, prediction.trim(), confidence)];
+
+  if (!priorForecast) statements.push(env.DB.prepare(`
+    INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key)
+    VALUES (?, 5, 'first_prediction', 'event', ?, ?)
+  `)
+    .bind(user.id, event.id, `prediction:first:${user.id}`));
+  if (!priorForecast) {
+    statements.push(env.DB.prepare(`
+      UPDATE referrals SET status = 'qualified', qualified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE invited_user_id = ? AND status = 'pending'
+    `).bind(user.id));
+    statements.push(env.DB.prepare(`
+      INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key)
+      SELECT inviter_user_id, 10, 'active_referral', 'referral', id, 'referral:active:' || invited_user_id
+      FROM referrals WHERE invited_user_id = ? AND status = 'qualified'
+    `).bind(user.id));
+  }
+  await env.DB.batch(statements);
+
+  await sendMessage(token, chatId, `Прогноз записано: ${confidence}% ✅${priorForecast ? "" : "\nПерший прогноз: +5 FP."}\nЙого можна оновити до закриття події.`, menuKeyboard());
+}
+
+async function recordVote(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  const [slug, ...choiceParts] = text.slice(text.indexOf(" ") + 1).split("|").map((part) => part.trim());
+  const choice = choiceParts.join(" | ");
+  if (!slug || !choice) {
+    await sendMessage(token, chatId, "Формат:\n/vote код-події | твій вибір");
+    return;
+  }
+  if (choice.length > 500) {
+    await sendMessage(token, chatId, "Скороти варіант голосу до 500 символів і спробуй ще раз.");
+    return;
+  }
+
+  const event = await env.DB.prepare("SELECT id, title FROM events WHERE slug = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
+    .bind(slug)
+    .first<{ id: number; title: string }>();
+  if (!event) {
+    await sendMessage(token, chatId, "Не знайшов відкриту подію з таким кодом.");
+    return;
+  }
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  if (!user) {
+    await sendMessage(token, chatId, "Надішли /start, щоб створити профіль, і спробуй ще раз.");
+    return;
+  }
+
+  await env.DB.prepare(`
+    INSERT INTO votes (event_id, user_id, choice) VALUES (?, ?, ?)
+    ON CONFLICT(event_id, user_id) DO UPDATE SET
+      choice = excluded.choice,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  `)
+    .bind(event.id, user.id, choice)
+    .run();
+  await sendMessage(token, chatId, `Твій вибір для «${event.title}» записано ✅ Його можна оновити командою /vote.`);
+}
+
+async function showVoteResults(env: Env, token: string, chatId: number, text: string): Promise<void> {
+  const slug = text.trim().split(/\s+/, 2)[1];
+  if (!slug) {
+    await sendMessage(token, chatId, "Формат: /results код-події");
+    return;
+  }
+  const event = await env.DB.prepare("SELECT id, title FROM events WHERE slug = ?")
+    .bind(slug)
+    .first<{ id: number; title: string }>();
+  if (!event) {
+    await sendMessage(token, chatId, "Не знайшов подію з таким кодом.");
+    return;
+  }
+  const result = await env.DB.prepare(`
+    SELECT choice, COUNT(*) AS votes
+    FROM votes
+    WHERE event_id = ?
+    GROUP BY choice
+    ORDER BY votes DESC, choice
+    LIMIT 5
+  `)
+    .bind(event.id)
+    .all<{ choice: string; votes: number }>();
+  const choices = result.results ?? [];
+  if (choices.length === 0) {
+    await sendMessage(token, chatId, `Для «${event.title}» поки немає голосів.`);
+    return;
+  }
+  const summary = choices.map((choice) => `• ${choice.choice.slice(0, 200)} — ${choice.votes}`).join("\n");
+  await sendMessage(token, chatId, `Голоси за «${event.title}» (показано до 10 варіантів):\n${summary}`);
+}
+
+async function proposeInitiative(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  const entry = parseAdminEntry(text);
+  if (!entry) {
+    await sendMessage(token, chatId, "Формат:\n/propose код | назва | опис\n\nКод — латиницею, цифрами й дефісами.");
+    return;
+  }
+  const existing = await env.DB.prepare("SELECT id FROM initiatives WHERE slug = ?")
+    .bind(entry.slug)
+    .first<{ id: number }>();
+  if (existing) {
+    await sendMessage(token, chatId, "Цей код уже використаний. Обери інший.");
+    return;
+  }
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO initiatives (slug, title, description, status, created_by) VALUES (?, ?, ?, 'proposed', ?)",
+    ).bind(entry.slug, entry.title, entry.description, user?.id ?? null),
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, details_json) VALUES (?, 'initiative.proposed', 'initiative', ?)",
+    ).bind(user?.id ?? null, JSON.stringify({ slug: entry.slug, title: entry.title })),
+  ]);
+  await sendMessage(token, chatId, `Ідею «${entry.title}» надіслано адміністраторам на розгляд ✅`);
+}
+
+function isAdmin(env: Env, telegramUserId: number, chatId: number): boolean {
+  const adminIds = (env.TELEGRAM_ADMIN_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  // Keep moderation and review commands out of group chats.
+  return chatId === telegramUserId && adminIds.includes(String(telegramUserId));
+}
+
+function parseAdminEntry(text: string): { slug: string; title: string; description: string | null } | null {
+  const fields = text.slice(text.indexOf(" ") + 1).split("|").map((field) => field.trim());
+  if (fields.length < 2) return null;
+
+  const [slug, title, ...descriptionParts] = fields;
+  if (
+    !slug ||
+    !title ||
+    slug.length > 64 ||
+    title.length > 200 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
+  ) return null;
+
+  const description = descriptionParts.join(" | ").trim();
+  if (description.length > 1500) return null;
+  return { slug, title, description: description || null };
+}
+
+async function createAdminEntry(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+  kind: "event" | "initiative",
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    return;
+  }
+
+  const entry = parseAdminEntry(text);
+  if (!entry) {
+    const command = kind === "event" ? "/event_add" : "/initiative_add";
+    await sendMessage(
+      token,
+      chatId,
+      `Формат:\n${command} код | назва | опис\n\nКод — латиницею, цифрами й дефісами. Опис можна пропустити.`,
+    );
+    return;
+  }
+
+  const table = kind === "event" ? "events" : "initiatives";
+  const existing = await env.DB.prepare(`SELECT id FROM ${table} WHERE slug = ?`)
+    .bind(entry.slug)
+    .first<{ id: number }>();
+  if (existing) {
+    await sendMessage(token, chatId, `Код «${entry.slug}» уже використано. Обери інший код.`);
+    return;
+  }
+
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+
+  const createStatement = kind === "event"
+    ? env.DB.prepare(
+      "INSERT INTO events (slug, title, description, status, created_by) VALUES (?, ?, ?, 'open', ?)",
+    )
+      .bind(entry.slug, entry.title, entry.description, actor?.id ?? null)
+    : env.DB.prepare(
+      "INSERT INTO initiatives (slug, title, description, status, created_by) VALUES (?, ?, ?, 'approved', ?)",
+    )
+      .bind(entry.slug, entry.title, entry.description, actor?.id ?? null);
+
+  await env.DB.batch([
+    createStatement,
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, details_json) VALUES (?, ?, ?, ?)",
+    ).bind(
+      actor?.id ?? null,
+      `admin.create_${kind}`,
+      kind,
+      JSON.stringify({ slug: entry.slug, title: entry.title }),
+    ),
+  ]);
+
+  const label = kind === "event" ? "Подію створено й відкрито" : "Ініціативу створено й опубліковано";
+  await sendMessage(token, chatId, `${label}: ${entry.title} ✅`);
+}
+
+async function createAdminMission(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    return;
+  }
+
+  const fields = text.slice(text.indexOf(" ") + 1).split("|").map((field) => field.trim());
+  const slug = fields[0];
+  const title = fields[1];
+  const pointsText = fields[fields.length - 1];
+  const points = Number(pointsText);
+  const description = fields.slice(2, -1).join(" | ") || null;
+  if (
+    fields.length < 4 ||
+    !slug ||
+    !title ||
+    slug.length > 64 ||
+    title.length > 200 ||
+    (description !== null && description.length > 1500) ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
+    !Number.isSafeInteger(points) ||
+    points < 0 ||
+    points > 10000
+  ) {
+    await sendMessage(
+      token,
+      chatId,
+      "Формат:\n/mission_add код | назва | опис | бали\n\nКод — латиницею, цифрами й дефісами; бали — ціле число від 0 до 10000.",
+    );
+    return;
+  }
+
+  const existing = await env.DB.prepare("SELECT id FROM missions WHERE slug = ?")
+    .bind(slug)
+    .first<{ id: number }>();
+  if (existing) {
+    await sendMessage(token, chatId, `Код «${slug}» уже використано. Обери інший код.`);
+    return;
+  }
+
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO missions (slug, title, description, points_reward, status) VALUES (?, ?, ?, ?, 'open')",
+    ).bind(slug, title, description, points),
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, details_json) VALUES (?, 'admin.create_mission', 'mission', ?)",
+    ).bind(actor?.id ?? null, JSON.stringify({ slug, title, points_reward: points })),
+  ]);
+  await sendMessage(token, chatId, `Місію створено й відкрито: ${title} (${points} балів) ✅`);
+}
+
+async function reviewMission(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    return;
+  }
+
+  const [slug, targetIdText, decision] = text
+    .slice(text.indexOf(" ") + 1)
+    .split("|")
+    .map((field) => field.trim());
+  const targetTelegramId = Number(targetIdText);
+  if (
+    !slug ||
+    !Number.isSafeInteger(targetTelegramId) ||
+    targetTelegramId <= 0 ||
+    (decision !== "approve" && decision !== "reject")
+  ) {
+    await sendMessage(
+      token,
+      chatId,
+      "Формат:\n/mission_review код-місії | Telegram ID учасника | approve або reject",
+    );
+    return;
+  }
+
+  const pending = await env.DB.prepare(`
+    SELECT mm.id AS member_id, mm.user_id, m.id AS mission_id, m.title, m.points_reward
+    FROM mission_members mm
+    JOIN missions m ON m.id = mm.mission_id
+    JOIN users u ON u.id = mm.user_id
+    WHERE m.slug = ? AND u.telegram_user_id = ? AND mm.status = 'submitted'
+  `)
+    .bind(slug, targetTelegramId)
+    .first<{ member_id: number; user_id: number; mission_id: number; title: string; points_reward: number }>();
+  if (!pending) {
+    await sendMessage(token, chatId, "Не знайшов поданої роботи для цієї місії та учасника.");
+    return;
+  }
+
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  const nextStatus = decision === "approve" ? "approved" : "rejected";
+  const statements = [
+    env.DB.prepare(`
+      UPDATE mission_members
+      SET status = ?, completed_at = CASE WHEN ? = 'approved' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END
+      WHERE id = ? AND status = 'submitted'
+    `).bind(nextStatus, nextStatus, pending.member_id),
+  ];
+
+  if (decision === "approve" && pending.points_reward > 0) {
+    statements.push(
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key, created_by)
+        VALUES (?, ?, 'mission_completed', 'mission', ?, ?, ?)
+      `).bind(
+        pending.user_id,
+        pending.points_reward,
+        pending.mission_id,
+        `mission:${pending.mission_id}:user:${pending.user_id}`,
+        actor?.id ?? null,
+      ),
+    );
+  }
+
+  statements.push(
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'mission_member', ?, ?)",
+    ).bind(
+      actor?.id ?? null,
+      `admin.mission_${decision}`,
+      pending.member_id,
+      JSON.stringify({ mission_id: pending.mission_id, user_id: pending.user_id }),
+    ),
+  );
+  await env.DB.batch(statements);
+
+  const response =
+    decision === "approve"
+      ? `Роботу зараховано. Учаснику нараховано ${pending.points_reward} балів ⭐`
+      : "Роботу повернуто на доопрацювання. Учасник зможе подати її повторно.";
+  await sendMessage(token, chatId, `${response}\nМісія: ${pending.title}`);
+}
+
+async function showMissionQueue(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна адміністраторам лише в особистому чаті з ботом.");
+    return;
+  }
+  const result = await env.DB.prepare(`
+    SELECT m.slug, m.title, u.telegram_user_id, u.username, mm.submission_text
+    FROM mission_members mm
+    JOIN missions m ON m.id = mm.mission_id
+    JOIN users u ON u.id = mm.user_id
+    WHERE mm.status = 'submitted'
+    ORDER BY mm.joined_at
+    LIMIT 10
+  `).all<{
+    slug: string;
+    title: string;
+    telegram_user_id: number;
+    username: string | null;
+    submission_text: string | null;
+  }>();
+  const submissions = result.results ?? [];
+  if (submissions.length === 0) {
+    await sendMessage(token, chatId, "Немає робіт, що очікують перевірки.");
+    return;
+  }
+
+  const text = submissions
+    .map((submission, index) => {
+      const username = submission.username ? `@${submission.username}` : "без username";
+      const work = (submission.submission_text ?? "").slice(0, 250);
+      return `${index + 1}. ${submission.title} (${submission.slug})\nУчасник: ${submission.telegram_user_id}, ${username}\nРезультат: ${work}\nПеревірка: /mission_review ${submission.slug} | ${submission.telegram_user_id} | approve або reject`;
+    })
+    .join("\n\n");
+  await sendMessage(token, chatId, `Роботи на перевірку:\n\n${text}`);
+}
+
+async function reviewInitiative(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    return;
+  }
+  const [slug, decision] = text
+    .slice(text.indexOf(" ") + 1)
+    .split("|")
+    .map((field) => field.trim());
+  if (!slug || (decision !== "approve" && decision !== "reject")) {
+    await sendMessage(token, chatId, "Формат:\n/initiative_review код | approve або reject");
+    return;
+  }
+
+  const initiative = await env.DB.prepare(
+    "SELECT id, title FROM initiatives WHERE slug = ? AND status = 'proposed'",
+  )
+    .bind(slug)
+    .first<{ id: number; title: string }>();
+  if (!initiative) {
+    await sendMessage(token, chatId, "Не знайшов пропозицію з таким кодом на розгляді.");
+    return;
+  }
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  const status = decision === "approve" ? "approved" : "rejected";
+  await env.DB.batch([
+    env.DB.prepare("UPDATE initiatives SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+      .bind(status, initiative.id),
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'initiative', ?, ?)",
+    ).bind(actor?.id ?? null, `admin.initiative_${decision}`, initiative.id, JSON.stringify({ slug })),
+  ]);
+  await sendMessage(
+    token,
+    chatId,
+    decision === "approve"
+      ? `Ініціативу «${initiative.title}» схвалено й опубліковано ✅`
+      : `Ініціативу «${initiative.title}» відхилено.`,
+  );
+}
+
+async function showInitiativeQueue(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна адміністраторам лише в особистому чаті з ботом.");
+    return;
+  }
+  const result = await env.DB.prepare(`
+    SELECT i.slug, i.title, i.description, u.telegram_user_id, u.username
+    FROM initiatives i
+    LEFT JOIN users u ON u.id = i.created_by
+    WHERE i.status = 'proposed'
+    ORDER BY i.created_at
+    LIMIT 5
+  `).all<{
+    slug: string;
+    title: string;
+    description: string | null;
+    telegram_user_id: number | null;
+    username: string | null;
+  }>();
+  const proposals = result.results ?? [];
+  if (proposals.length === 0) {
+    await sendMessage(token, chatId, "Немає нових пропозицій ініціатив.");
+    return;
+  }
+  const text = proposals
+    .map((proposal, index) => {
+      const author = proposal.username ? `@${proposal.username}` : proposal.telegram_user_id ?? "невідомий автор";
+      const description = proposal.description ? `\n${proposal.description.slice(0, 300)}` : "";
+      return `${index + 1}. ${proposal.title} (${proposal.slug})${description}\nАвтор: ${author}\n/initiative_review ${proposal.slug} | approve або reject`;
+    })
+    .join("\n\n");
+  await sendMessage(token, chatId, `Пропозиції на розгляд:\n\n${text}`);
+}
+
+async function resolveEvent(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+    return;
+  }
+  const [slug, outcomeRaw, source, ...notesParts] = text
+    .slice(text.indexOf(" ") + 1)
+    .split("|")
+    .map((field) => field.trim());
+  const outcome = outcomeRaw?.toLowerCase();
+  if (!slug || !outcome || !["yes", "no"].includes(outcome)) {
+    await sendMessage(token, chatId, "Формат:\n/event_resolve код-події | yes або no | URL-джерела | примітки");
+    return;
+  }
+  const event = await env.DB.prepare("SELECT id, title, status FROM events WHERE slug = ?")
+    .bind(slug)
+    .first<{ id: number; title: string; status: string }>();
+  if (!event || (event.status !== "open" && event.status !== "locked")) {
+    await sendMessage(token, chatId, "Подію не знайдено або її вже закрито.");
+    return;
+  }
+  const existingResult = await env.DB.prepare("SELECT id FROM event_results WHERE event_id = ?")
+    .bind(event.id)
+    .first<{ id: number }>();
+  if (existingResult) {
+    await sendMessage(token, chatId, "Для цієї події результат уже зафіксовано.");
+    return;
+  }
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  const notes = notesParts.join(" | ") || null;
+  const outcomeValue = outcome === "yes" ? 1 : 0;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE events SET status = 'resolved', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+      .bind(event.id),
+    env.DB.prepare(
+      "INSERT INTO event_results (event_id, outcome, source, notes, resolved_by) VALUES (?, ?, ?, ?, ?)",
+    ).bind(event.id, outcome, source || null, notes, actor?.id ?? null),
+    env.DB.prepare(
+      "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES (?, 'admin.event_resolved', 'event', ?, ?)",
+    ).bind(actor?.id ?? null, event.id, JSON.stringify({ slug, outcome, source: source || null })),
+    env.DB.prepare(`
+      INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key, created_by)
+      SELECT p.user_id, CAST(ROUND(50 * (1 - (p.confidence / 100.0 - ?) * (p.confidence / 100.0 - ?))) AS INTEGER),
+        'resolved_prediction_score', 'prediction', p.id, 'prediction:score:' || p.id, ?
+      FROM predictions p
+      WHERE p.event_id = ? AND p.confidence IS NOT NULL
+        AND ROUND(50 * (1 - (p.confidence / 100.0 - ?) * (p.confidence / 100.0 - ?))) > 0
+    `).bind(outcomeValue, outcomeValue, actor?.id ?? null, event.id, outcomeValue, outcomeValue),
+  ]);
+  await sendMessage(token, chatId, `Результат для «${event.title}» зафіксовано (${outcome.toUpperCase()}). Прогнози оцінено за точністю ймовірності, максимум 50 FP. Подію закрито ✅`);
+}
+
+async function handleCommand(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  text: string,
+): Promise<void> {
+  const command = text.trim().split(/\s+/, 1)[0].split("@")[0].toLowerCase();
+
+  if (command === "/event_add") {
+    await createAdminEntry(env, token, chatId, telegramUserId, text.trim(), "event");
+    return;
+  }
+  if (command === "/initiative_add") {
+    await createAdminEntry(env, token, chatId, telegramUserId, text.trim(), "initiative");
+    return;
+  }
+  if (command === "/mission_add") {
+    await createAdminMission(env, token, chatId, telegramUserId, text.trim());
+    return;
+  }
+  if (command === "/mission_review") {
+    await reviewMission(env, token, chatId, telegramUserId, text.trim());
+    return;
+  }
+  if (command === "/mission_queue") {
+    await showMissionQueue(env, token, chatId, telegramUserId);
+    return;
+  }
+  if (command === "/initiative_review") {
+    await reviewInitiative(env, token, chatId, telegramUserId, text.trim());
+    return;
+  }
+  if (command === "/initiative_queue") {
+    await showInitiativeQueue(env, token, chatId, telegramUserId);
+    return;
+  }
+  if (command === "/event_resolve") {
+    await resolveEvent(env, token, chatId, telegramUserId, text.trim());
+    return;
+  }
+  if (command === "/admin_help") {
+    if (!isAdmin(env, telegramUserId, chatId)) {
+      await sendMessage(token, chatId, "Ця команда доступна лише адміністраторам.");
+      return;
+    }
+    await sendMessage(
+      token,
+      chatId,
+      "Команди адміністратора:\n/event_add код | назва | опис — створити відкриту подію\n/event_resolve код | підсумок | джерело | примітки — закрити подію\n/initiative_add код | назва | опис — опублікувати ініціативу\n/initiative_queue — список пропозицій\n/initiative_review код | approve або reject — розглянути ідею учасника\n/mission_add код | назва | опис | бали — відкрити місію\n/mission_queue — переглянути подані роботи\n/mission_review код | Telegram ID | approve або reject — перевірити роботу\n\nКоманди адміністратора працюють лише в особистому чаті з ботом.",
+    );
+    return;
+  }
+
+  switch (command) {
+    case "/start":
+      await recordReferral(env, telegramUserId, text.trim().split(/\s+/, 2)[1]);
+      await sendMessage(
+        token,
+        chatId,
+        "Ласкаво просимо до FUTURE FACTORY — Predict · Influence · Create.\n\nЗроби прогноз із власною ймовірністю, допоможи перевірити ідеї спільноти або долучись до місії. FP — це внутрішній рейтинг внеску, не гроші й не токен.\n\nПочни з відкритих прогнозів:",
+        menuKeyboard(),
+      );
+      return;
+    case "/invite":
+      await showInvite(env, token, chatId, telegramUserId);
+      return;
+    case "/help":
+      await sendMessage(
+        token,
+        chatId,
+        "Команди бота:\n/start — головне меню\n/events — відкриті події\n/predict код | 0–100 | аргумент — прогноз із ймовірністю\n/vote код-події | вибір — зберегти або оновити голос\n/results код-події — підсумок голосів\n/initiatives — ініціативи спільноти\n/propose код | назва | опис — запропонувати ініціативу\n/missions — відкриті місії\n/join код-місії — приєднатися\n/mission_submit код-місії | результат — подати роботу\n/invite — персональне посилання-запрошення (+10 FP за нового активного учасника)\n/points — баланс FP\n/myid — показати свій Telegram ID\n/help — ця довідка",
+        menuKeyboard(),
+      );
+      return;
+    case "/menu":
+      await sendMessage(token, chatId, "Головне меню:", menuKeyboard());
+      return;
+    case "/myid":
+      await sendMessage(token, chatId, `Твій Telegram ID: ${telegramUserId}`);
+      return;
+    case "/events":
+      await showEvents(env, token, chatId);
+      return;
+    case "/initiatives":
+      await showInitiatives(env, token, chatId);
+      return;
+    case "/propose":
+      await proposeInitiative(env, token, chatId, telegramUserId, text.trim());
+      return;
+    case "/missions":
+      await showMissions(env, token, chatId);
+      return;
+    case "/join": {
+      const slug = text.trim().split(/\s+/, 2)[1];
+      if (!slug) {
+        await sendMessage(token, chatId, "Формат: /join код-місії");
+        return;
+      }
+      const mission = await env.DB.prepare("SELECT id FROM missions WHERE slug = ? AND status = 'open'")
+        .bind(slug)
+        .first<{ id: number }>();
+      if (!mission) {
+        await sendMessage(token, chatId, "Не знайшов відкриту місію з таким кодом.");
+        return;
+      }
+      await joinMission(env, token, chatId, telegramUserId, mission.id);
+      return;
+    }
+    case "/mission_submit":
+      await submitMission(env, token, chatId, telegramUserId, text.trim());
+      return;
+    case "/points": {
+      const result = await env.DB.prepare(
+        "SELECT COALESCE(SUM(points), 0) AS points FROM point_ledger WHERE user_id = (SELECT id FROM users WHERE telegram_user_id = ?)",
+      )
+        .bind(telegramUserId)
+        .first<{ points: number }>();
+      await sendMessage(token, chatId, `Твій баланс: ${result?.points ?? 0} балів ⭐`, menuKeyboard());
+      return;
+    }
+    case "/predict":
+      await savePrediction(env, token, chatId, telegramUserId, text.trim());
+      return;
+    case "/vote":
+      await recordVote(env, token, chatId, telegramUserId, text.trim());
+      return;
+    case "/results":
+      await showVoteResults(env, token, chatId, text.trim());
+      return;
+    default:
+      await sendMessage(token, chatId, "Не впізнав команду. Надішли /help, щоб побачити доступні команди.", menuKeyboard());
+  }
+}
+
+async function handleCallback(
+  env: Env,
+  token: string,
+  callback: TelegramCallbackQuery,
+): Promise<void> {
+  await telegramApi(token, "answerCallbackQuery", { callback_query_id: callback.id });
+  const chatId = callback.message?.chat.id;
+  if (chatId === undefined) return;
+
+  switch (callback.data) {
+    case "menu":
+      await sendMessage(token, chatId, "Головне меню:", menuKeyboard());
+      return;
+    case "events":
+      await showEvents(env, token, chatId);
+      return;
+    case "initiatives":
+      await showInitiatives(env, token, chatId);
+      return;
+    case "missions":
+      await showMissions(env, token, chatId);
+      return;
+    case "points": {
+      const result = await env.DB.prepare(
+        "SELECT COALESCE(SUM(points), 0) AS points FROM point_ledger WHERE user_id = (SELECT id FROM users WHERE telegram_user_id = ?)",
+      )
+        .bind(callback.from.id)
+        .first<{ points: number }>();
+      await sendMessage(token, chatId, `Твій баланс: ${result?.points ?? 0} балів ⭐`, menuKeyboard());
+      return;
+    }
+    case "invite":
+      await showInvite(env, token, chatId, callback.from.id);
+      return;
+    default: {
+      const eventMatch = callback.data?.match(/^event:(\d+)$/);
+      const missionMatch = callback.data?.match(/^mission:(\d+)$/);
+      const joinMatch = callback.data?.match(/^join_mission:(\d+)$/);
+      if (eventMatch) await showEvent(env, token, chatId, Number(eventMatch[1]));
+      else if (missionMatch) await showMission(env, token, chatId, Number(missionMatch[1]));
+      else if (joinMatch) await joinMission(env, token, chatId, callback.from.id, Number(joinMatch[1]));
+    }
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true, service: "future-factory" });
+    }
+
+    if (request.method !== "POST" || url.pathname !== "/telegram/webhook") {
+      return json({ error: "not_found" }, 404);
+    }
+
+    if (!env.TELEGRAM_WEBHOOK_SECRET) {
+      return json({ error: "webhook_not_configured" }, 503);
+    }
+
+    if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TELEGRAM_WEBHOOK_SECRET) {
+      return json({ error: "unauthorized" }, 401);
+    }
+
+    if (!env.TELEGRAM_BOT_TOKEN) {
+      return json({ error: "bot_not_configured" }, 503);
+    }
+
+    let update: TelegramUpdate;
+    try {
+      update = (await request.json()) as TelegramUpdate;
+    } catch {
+      return json({ error: "invalid_json" }, 400);
+    }
+
+    if (!Number.isSafeInteger(update.update_id)) {
+      return json({ error: "invalid_update" }, 400);
+    }
+
+    const updateType = Object.keys(update).find((key) => key !== "update_id") ?? "unknown";
+    const inserted = await env.DB.prepare(
+      "INSERT OR IGNORE INTO webhook_updates (update_id, update_type) VALUES (?, ?)",
+    )
+      .bind(update.update_id, updateType)
+      .run();
+
+    if (inserted.meta.changes === 0) {
+      const existing = await env.DB.prepare(
+        "SELECT status FROM webhook_updates WHERE update_id = ?",
+      )
+        .bind(update.update_id)
+        .first<{ status: string }>();
+      if (existing?.status === "processed") return json({ ok: true, duplicate: true });
+    }
+
+    const sender = update.message?.from ?? update.edited_message?.from ?? update.callback_query?.from;
+    if (sender) {
+      await env.DB.prepare(`
+        INSERT INTO users (telegram_user_id, username, first_name, last_name, language_code, is_bot)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(telegram_user_id) DO UPDATE SET
+          username = excluded.username,
+          first_name = excluded.first_name,
+          last_name = excluded.last_name,
+          language_code = excluded.language_code,
+          is_bot = excluded.is_bot,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      `)
+        .bind(
+          sender.id,
+          sender.username ?? null,
+          sender.first_name ?? null,
+          sender.last_name ?? null,
+          sender.language_code ?? null,
+          sender.is_bot ? 1 : 0,
+        )
+        .run();
+    }
+
+    try {
+      const chatMessage = update.message ?? update.edited_message;
+      if (update.callback_query) {
+        await handleCallback(env, env.TELEGRAM_BOT_TOKEN, update.callback_query);
+      } else if (chatMessage?.from && chatMessage.text) {
+        await handleCommand(env, env.TELEGRAM_BOT_TOKEN, chatMessage.chat.id, chatMessage.from.id, chatMessage.text);
+      }
+    } catch {
+      await env.DB.prepare(
+        "UPDATE webhook_updates SET status = 'failed', error = 'processing_failed' WHERE update_id = ?",
+      )
+        .bind(update.update_id)
+        .run();
+      return json({ error: "processing_failed" }, 500);
+    }
+
+    await env.DB.prepare(
+      "UPDATE webhook_updates SET status = 'processed', processed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), error = NULL WHERE update_id = ?",
+    )
+      .bind(update.update_id)
+      .run();
+
+    return json({ ok: true });
+  },
+} satisfies ExportedHandler<Env>;
