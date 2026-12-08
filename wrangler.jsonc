@@ -3,6 +3,9 @@
   "name": "future-factory",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-08",
+  "vars": {
+    "TELEGRAM_BOT_USERNAME": "FutureFactoryGlobalBot"
+  },
   "d1_databases": [
     {
       "binding": "DB",
