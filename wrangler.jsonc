@@ -7,7 +7,7 @@
     {
       "binding": "DB",
       "database_name": "future-factory-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "ad121a81-a7eb-4790-a6a4-58aae1f87c98",
       "migrations_dir": "db/migrations"
     }
   ]
