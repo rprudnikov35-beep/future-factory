@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 const schema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../db/migrations/0001_initial.sql", import.meta.url), "utf8");
 const scheduledPostsMigration = readFileSync(new URL("../db/migrations/0002_scheduled_channel_posts.sql", import.meta.url), "utf8");
+const launchRescheduleMigration = readFileSync(new URL("../db/migrations/0003_reschedule_launch_post.sql", import.meta.url), "utf8");
 const seed = readFileSync(new URL("../db/seed.sql", import.meta.url), "utf8");
 
 test("Season 01 seed creates ten measurable forecasts and is safe to rerun", () => {
@@ -93,6 +94,21 @@ test("scheduled-post migration creates ten dated posts with real paragraph break
     assert.equal(count, 10);
     assert.equal(post.status, "scheduled");
     assert.match(post.body, /\n\n/);
+  } finally {
+    db.close();
+  }
+});
+
+test("launch post schedule is moved to the requested UTC instant", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migration);
+    db.exec(scheduledPostsMigration);
+    db.exec(launchRescheduleMigration);
+    assert.equal(
+      db.prepare("SELECT scheduled_at FROM scheduled_posts WHERE slug = 'season-01-launch'").get().scheduled_at,
+      "2026-12-08T18:00:00Z",
+    );
   } finally {
     db.close();
   }
