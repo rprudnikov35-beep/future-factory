@@ -38,3 +38,22 @@ test("initial D1 migration includes every required table and referrals", () => {
     db.close();
   }
 });
+
+test("approved initiative award is 15 FP and idempotent", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(schema);
+    db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (1, 'Founder')").run();
+    db.prepare("INSERT INTO initiatives (slug, title, created_by) VALUES ('idea-one', 'Idea One', 1)").run();
+    const award = db.prepare(`
+      INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key, created_by)
+      VALUES (?, 15, 'approved_initiative', 'initiative', ?, ?, ?)
+    `);
+    award.run(1, 1, "initiative:approved:1", 1);
+    award.run(1, 1, "initiative:approved:1", 1);
+    assert.equal(db.prepare("SELECT COALESCE(SUM(points), 0) AS points FROM point_ledger WHERE user_id = 1").get().points, 15);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM point_ledger WHERE idempotency_key = 'initiative:approved:1'").get().count, 1);
+  } finally {
+    db.close();
+  }
+});

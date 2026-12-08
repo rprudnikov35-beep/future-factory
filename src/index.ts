@@ -828,10 +828,10 @@ async function reviewInitiative(
   }
 
   const initiative = await env.DB.prepare(
-    "SELECT id, title FROM initiatives WHERE slug = ? AND status = 'proposed'",
+    "SELECT id, title, created_by FROM initiatives WHERE slug = ? AND status = 'proposed'",
   )
     .bind(slug)
-    .first<{ id: number; title: string }>();
+    .first<{ id: number; title: string; created_by: number | null }>();
   if (!initiative) {
     await sendMessage(token, chatId, "I couldn't find a proposal with that slug awaiting review.");
     return;
@@ -846,12 +846,16 @@ async function reviewInitiative(
     env.DB.prepare(
       "INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES (?, ?, 'initiative', ?, ?)",
     ).bind(actor?.id ?? null, `admin.initiative_${decision}`, initiative.id, JSON.stringify({ slug })),
+    ...(decision === "approve" && initiative.created_by !== null ? [env.DB.prepare(`
+      INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key, created_by)
+      VALUES (?, 15, 'approved_initiative', 'initiative', ?, ?, ?)
+    `).bind(initiative.created_by, initiative.id, `initiative:approved:${initiative.id}`, actor?.id ?? null)] : []),
   ]);
   await sendMessage(
     token,
     chatId,
     decision === "approve"
-      ? `Initiative “${initiative.title}” approved and published ✅`
+      ? `Initiative “${initiative.title}” approved and published${initiative.created_by !== null ? ". Creator awarded +15 FP." : ""} ✅`
       : `Initiative “${initiative.title}” rejected.`,
   );
 }
