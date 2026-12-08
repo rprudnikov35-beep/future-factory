@@ -71,6 +71,12 @@ interface MissionRow {
   points_reward: number;
 }
 
+interface LeaderboardRow {
+  label: string;
+  points: number;
+  forecasts: number;
+}
+
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -110,6 +116,7 @@ function menuKeyboard(): MessageOptions {
         ],
         [{ text: "🎯 Missions", callback_data: "missions" }],
         [{ text: "📣 Invite someone", callback_data: "invite" }],
+        [{ text: "🏆 Leaderboard", callback_data: "leaderboard" }],
         [{ text: "⭐ My points", callback_data: "points" }],
       ],
     },
@@ -129,6 +136,31 @@ async function showInvite(env: Env, token: string, chatId: number, telegramUserI
     chatId,
     `Invite someone who wants to test forecasts and build useful things:\n${botLink}${channelLine}\n\nEarn 10 FP when a new participant makes their first forecast. The reward is one-time; self-referrals and repeat accounts do not count.`,
   );
+}
+
+async function showLeaderboard(env: Env, token: string, chatId: number): Promise<void> {
+  const result = await env.DB.prepare(`
+    SELECT
+      CASE WHEN NULLIF(u.username, '') IS NOT NULL THEN '@' || u.username ELSE 'Community member' END AS label,
+      SUM(pl.points) AS points,
+      (SELECT COUNT(*) FROM predictions p WHERE p.user_id = u.id) AS forecasts
+    FROM users u
+    JOIN point_ledger pl ON pl.user_id = u.id
+    WHERE u.status = 'active' AND u.is_bot = 0
+    GROUP BY u.id
+    HAVING SUM(pl.points) > 0
+    ORDER BY points DESC, forecasts DESC, u.id ASC
+    LIMIT 10
+  `).all<LeaderboardRow>();
+  const leaders = result.results ?? [];
+  if (leaders.length === 0) {
+    await sendMessage(token, chatId, "The leaderboard is waiting for its first contributor. Make a forecast to get started!", menuKeyboard());
+    return;
+  }
+  const rows = leaders.map((leader, index) =>
+    `${index + 1}. ${leader.label} — ${leader.points} FP · ${leader.forecasts} forecast${leader.forecasts === 1 ? "" : "s"}`,
+  );
+  await sendMessage(token, chatId, `🏆 FUTURE FACTORY leaderboard\n\n${rows.join("\n")}\n\nMake your first forecast with /events.`, menuKeyboard());
 }
 
 async function recordReferral(env: Env, telegramUserId: number, startPayload: string | undefined): Promise<void> {
@@ -1026,11 +1058,14 @@ async function handleCommand(
     case "/invite":
       await showInvite(env, token, chatId, telegramUserId);
       return;
+    case "/leaderboard":
+      await showLeaderboard(env, token, chatId);
+      return;
     case "/help":
       await sendMessage(
         token,
         chatId,
-        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
+        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/leaderboard — see top contributors\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
         menuKeyboard(),
       );
       return;
@@ -1127,6 +1162,9 @@ async function handleCallback(
     }
     case "invite":
       await showInvite(env, token, chatId, callback.from.id);
+      return;
+    case "leaderboard":
+      await showLeaderboard(env, token, chatId);
       return;
     default: {
       const eventMatch = callback.data?.match(/^event:(\d+)$/);

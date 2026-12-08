@@ -57,3 +57,26 @@ test("approved initiative award is 15 FP and idempotent", () => {
     db.close();
   }
 });
+
+test("leaderboard ranks active human contributors and hides usernames when absent", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(schema);
+    db.prepare("INSERT INTO users (telegram_user_id, username) VALUES (1, 'alpha')").run();
+    db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (2, 'Private name')").run();
+    db.prepare("INSERT INTO users (telegram_user_id, username, is_bot) VALUES (3, 'a_bot', 1)").run();
+    db.prepare("INSERT INTO point_ledger (user_id, points, reason) VALUES (1, 20, 'test'), (2, 35, 'test'), (3, 100, 'test')").run();
+    const leaders = db.prepare(`
+      SELECT CASE WHEN NULLIF(u.username, '') IS NOT NULL THEN '@' || u.username ELSE 'Community member' END AS label,
+        SUM(pl.points) AS points,
+        (SELECT COUNT(*) FROM predictions p WHERE p.user_id = u.id) AS forecasts
+      FROM users u JOIN point_ledger pl ON pl.user_id = u.id
+      WHERE u.status = 'active' AND u.is_bot = 0
+      GROUP BY u.id HAVING SUM(pl.points) > 0
+      ORDER BY points DESC, forecasts DESC, u.id ASC LIMIT 10
+    `).all();
+    assert.deepEqual(leaders.map((row) => [row.label, row.points]), [["Community member", 35], ["@alpha", 20]]);
+  } finally {
+    db.close();
+  }
+});
