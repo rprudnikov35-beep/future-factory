@@ -30,7 +30,7 @@ You may update your forecast until entries close. Your first forecast earns **5 
 
 Open the bot → `/events` → make your first forecast: https://t.me/FutureFactoryGlobalBot
 
-### 3 — Forecast #1: AI at the helm
+### 3 — Forecast #1: AI at the helm (published)
 
 Could an AI agent run a business doing at least **$10 million in annual revenue** for a full year by the end of 2028?
 
