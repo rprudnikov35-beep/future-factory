@@ -20,7 +20,7 @@ Season 01: **The Next Human Era**. Ten measurable forecasts across AI, robotics,
 Start here: https://t.me/FutureFactoryGlobalBot<br>
 Follow the season: https://t.me/FutureFactoryGlobal
 
-### 2 — How a forecast works
+### 2 — How a forecast works (published)
 
 Pick an open question. Give it a probability from 0 to 100. Add your reason.
 
@@ -34,7 +34,7 @@ Open the bot → `/events` → make your first forecast: https://t.me/FutureFact
 
 Could an AI agent run a business doing at least **$10 million in annual revenue** for a full year by the end of 2028?
 
-The bar is deliberately high: public evidence, 12 consecutive months, and no human approval for routine decisions. A chatbot answering customers does not qualify.
+YES requires public documentation that an AI agent independently operated a business with at least $10 million in annual revenue for 12 consecutive months. Routine operating decisions must not require human approval; company financial statements or a named independent auditor are the evidence standard. A chatbot answering customers does not qualify.
 
 What probability would you give it? Forecast in the bot: https://t.me/FutureFactoryGlobalBot
 

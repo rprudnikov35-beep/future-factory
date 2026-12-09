@@ -485,7 +485,7 @@ async function savePrediction(
 ): Promise<void> {
   const match = text.match(/^\/predict(?:@\w+)?\s+(\S+)\s*\|\s*(\d{1,3})\s*\|\s*([\s\S]+)$/i);
   if (!match) {
-    await sendMessage(token, chatId, "Forecast format:\n/predict event-slug | 0–100 | rationale\n\nExample: /predict ai-agent-2028 | 70 | Likely because...");
+    await sendMessage(token, chatId, "Forecast format:\n/predict event-slug | 0–100 | rationale\n\nExample: /predict ai-ceo-2028 | 70 | Likely because...");
     return;
   }
 
