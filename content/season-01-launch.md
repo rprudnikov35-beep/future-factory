@@ -46,7 +46,7 @@ Announcements and factory capacity do not count. Delivered robots do. That disti
 
 Forecast it, then tell us which bottleneck matters most: cost, safety, dexterity, or demand. https://t.me/FutureFactoryGlobalBot
 
-### 5 — Forecast #3: humans on the Moon
+### 5 — Forecast #3: humans on the Moon (published)
 
 Will a crew member set foot on the Moon by 31 December 2028?
 
