@@ -90,7 +90,7 @@ FUTURE FACTORY has three loops:
 
 Have a practical idea? Send `/propose short-name | title | what to test` to the bot: https://t.me/FutureFactoryGlobalBot
 
-### 10 — Season checkpoint
+### 10 — Season checkpoint (published)
 
 The first season is open until **22 January 2027**. Ten questions are live; forecasts can be updated before the entry window closes.
 
