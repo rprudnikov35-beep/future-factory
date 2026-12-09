@@ -214,6 +214,7 @@ test("admin dashboard is private and returns channel and product metrics", async
   db.prepare("INSERT INTO events (slug, title, status) VALUES ('open-question', 'Question', 'open')").run();
   db.prepare("INSERT INTO predictions (event_id, user_id, prediction, confidence) VALUES (1, 1, 'Reason', 60)").run();
   db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at) VALUES ('queued', 'Post', '2099-01-01T00:00:00Z')").run();
+  db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at, status, attempts, last_error) VALUES ('failed-post', 'Post to retry', '2020-01-01T00:00:00Z', 'failed', 3, 'temporary failure')").run();
 
   const database = {
     prepare(query) {
@@ -221,16 +222,17 @@ test("admin dashboard is private and returns channel and product metrics", async
       return {
         bind(...values) { params = values; return this; },
         async first() { return db.prepare(query).get(...params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...params) }; },
         async run() { const result = db.prepare(query).run(...params); return { meta: { changes: Number(result.changes) } }; },
       };
     },
   };
-  const invoke = (updateId, userId, chatId) => worker.fetch(request("/telegram/webhook", {
+  const invoke = (updateId, userId, chatId, text = "/admin_stats") => worker.fetch(request("/telegram/webhook", {
     method: "POST",
     headers: { "X-Telegram-Bot-Api-Secret-Token": "admin-secret" },
     body: JSON.stringify({
       update_id: updateId,
-      message: { from: { id: userId }, chat: { id: chatId }, text: "/admin_stats" },
+      message: { from: { id: userId }, chat: { id: chatId }, text },
     }),
   }), {
     DB: database,
@@ -249,6 +251,16 @@ test("admin dashboard is private and returns channel and product metrics", async
   assert.match(sentMessages[2].text, /Forecasts: 1/);
   assert.match(sentMessages[2].text, /Open events: 1/);
   assert.match(sentMessages[2].text, /Scheduled posts: 1/);
+  assert.match(sentMessages[2].text, /Failed posts: 1/);
   assert.equal(sentMessages[2].chat_id, 42);
+  assert.equal((await invoke(24, 42, 42, "/post_queue")).status, 200);
+  assert.match(sentMessages[3].text, /failed-post — failed/);
+  assert.equal((await invoke(25, 42, 42, "/post_retry failed-post")).status, 200);
+  assert.match(sentMessages[4].text, /back in the queue/);
+  const retried = db.prepare("SELECT status, attempts, last_error FROM scheduled_posts WHERE slug = 'failed-post'").get();
+  assert.equal(retried.status, "scheduled");
+  assert.equal(retried.attempts, 0);
+  assert.equal(retried.last_error, null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'scheduled_post.retried'").get().count, 1);
   db.close();
 });
