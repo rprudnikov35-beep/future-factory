@@ -80,7 +80,7 @@ The rule is about the finished film and the award—not a viral clip or a techni
 
 Make your call and share what would count as “AI-made” to you: https://t.me/FutureFactoryGlobalBot
 
-### 9 — From prediction to project
+### 9 — From prediction to project (published)
 
 FUTURE FACTORY has three loops:
 
