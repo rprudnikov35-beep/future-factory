@@ -38,7 +38,7 @@ YES requires public documentation that an AI agent independently operated a busi
 
 What probability would you give it? Forecast in the bot: https://t.me/FutureFactoryGlobalBot
 
-### 4 — Forecast #2: the humanoid reality check
+### 4 — Forecast #2: the humanoid reality check (published)
 
 Will 100,000 general-purpose humanoid robots ship to customers worldwide in 2028?
 
