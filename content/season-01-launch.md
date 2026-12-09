@@ -64,7 +64,7 @@ Your probability—and the reason behind it? https://t.me/FutureFactoryGlobalBot
 
 Reward: **20 FP** for a thoughtful, verifiable contribution. Agreement is not required. Start: `/missions` → https://t.me/FutureFactoryGlobalBot
 
-### 7 — One useful disagreement
+### 7 — One useful disagreement (published)
 
 Good forecasting is not about sounding certain. It is about saying **how likely**, **why**, and **what would change your mind**.
 
