@@ -670,6 +670,61 @@ function isAdmin(env: Env, telegramUserId: number, chatId: number): boolean {
   return chatId === telegramUserId && adminIds.includes(String(telegramUserId));
 }
 
+async function showAdminStats(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+
+  const stats = await env.DB.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM users WHERE status = 'active') AS users_total,
+      (SELECT COUNT(*) FROM users WHERE status = 'active' AND created_at >= datetime('now', '-7 days')) AS users_7d,
+      (SELECT COUNT(*) FROM predictions) AS forecasts_total,
+      (SELECT COUNT(*) FROM events WHERE status = 'open') AS events_open,
+      (SELECT COUNT(*) FROM mission_members WHERE status = 'submitted') AS submissions_pending,
+      (SELECT COUNT(*) FROM referrals WHERE status = 'qualified') AS referrals_qualified,
+      (SELECT COUNT(*) FROM scheduled_posts WHERE status = 'scheduled') AS posts_scheduled,
+      (SELECT COUNT(*) FROM scheduled_posts WHERE status = 'failed') AS posts_failed
+  `).first<{
+    users_total: number;
+    users_7d: number;
+    forecasts_total: number;
+    events_open: number;
+    submissions_pending: number;
+    referrals_qualified: number;
+    posts_scheduled: number;
+    posts_failed: number;
+  }>();
+
+  let channelMembers = "unavailable";
+  if (env.TELEGRAM_CHANNEL_ID) {
+    try {
+      const count = await telegramApi<number>(token, "getChatMemberCount", { chat_id: env.TELEGRAM_CHANNEL_ID });
+      channelMembers = String(count);
+    } catch {
+      // A channel count failure should not hide the database dashboard.
+    }
+  }
+
+  await sendMessage(token, chatId,
+    `FUTURE FACTORY — Admin dashboard\n\n` +
+    `Channel members: ${channelMembers}\n` +
+    `Active users: ${stats?.users_total ?? 0} (+${stats?.users_7d ?? 0} in 7 days)\n` +
+    `Forecasts: ${stats?.forecasts_total ?? 0}\n` +
+    `Open events: ${stats?.events_open ?? 0}\n` +
+    `Pending mission submissions: ${stats?.submissions_pending ?? 0}\n` +
+    `Qualified referrals: ${stats?.referrals_qualified ?? 0}\n` +
+    `Scheduled posts: ${stats?.posts_scheduled ?? 0}\n` +
+    `Failed posts: ${stats?.posts_failed ?? 0}\n\n` +
+    `Use /admin_help to manage events, initiatives, and missions.`);
+}
+
 function parseAdminEntry(text: string): { slug: string; title: string; description: string | null } | null {
   const fields = text.slice(text.indexOf(" ") + 1).split("|").map((field) => field.trim());
   if (fields.length < 2) return null;
@@ -1136,6 +1191,10 @@ async function handleCommand(
     await resolveEvent(env, token, chatId, telegramUserId, text.trim());
     return;
   }
+  if (command === "/admin_stats") {
+    await showAdminStats(env, token, chatId, telegramUserId);
+    return;
+  }
   if (command === "/admin_help") {
     if (!isAdmin(env, telegramUserId, chatId)) {
       await sendMessage(token, chatId, "This command is for admins only.");
@@ -1144,7 +1203,7 @@ async function handleCommand(
     await sendMessage(
       token,
       chatId,
-      "Admin commands:\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
+      "Admin commands:\n/admin_stats — view audience, activity, and publishing stats\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
     );
     return;
   }

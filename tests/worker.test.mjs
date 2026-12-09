@@ -195,3 +195,60 @@ test("private profile shows forecast, FP, mission, initiative, and invite stats"
   assert.match(telegramMessage.text, /Initiatives proposed: 1/);
   assert.match(telegramMessage.text, /Successful invites: 1/);
 });
+
+test("admin dashboard is private and returns channel and product metrics", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const sentMessages = [];
+  globalThis.fetch = async (url, options) => {
+    const method = String(url).split("/").pop();
+    const body = JSON.parse(options.body);
+    if (method === "getChatMemberCount") return Response.json({ ok: true, result: 27 });
+    if (method === "sendMessage") sentMessages.push(body);
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"));
+  db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (42, 'Admin')").run();
+  db.prepare("INSERT INTO events (slug, title, status) VALUES ('open-question', 'Question', 'open')").run();
+  db.prepare("INSERT INTO predictions (event_id, user_id, prediction, confidence) VALUES (1, 1, 'Reason', 60)").run();
+  db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at) VALUES ('queued', 'Post', '2099-01-01T00:00:00Z')").run();
+
+  const database = {
+    prepare(query) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return db.prepare(query).get(...params) ?? null; },
+        async run() { const result = db.prepare(query).run(...params); return { meta: { changes: Number(result.changes) } }; },
+      };
+    },
+  };
+  const invoke = (updateId, userId, chatId) => worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "admin-secret" },
+    body: JSON.stringify({
+      update_id: updateId,
+      message: { from: { id: userId }, chat: { id: chatId }, text: "/admin_stats" },
+    }),
+  }), {
+    DB: database,
+    TELEGRAM_WEBHOOK_SECRET: "admin-secret",
+    TELEGRAM_BOT_TOKEN: "test-only-token",
+    TELEGRAM_ADMIN_IDS: "42",
+    TELEGRAM_CHANNEL_ID: "@factory_test",
+  });
+
+  assert.equal((await invoke(21, 99, 99)).status, 200);
+  assert.match(sentMessages[0].text, /admins only/i);
+  assert.equal((await invoke(22, 42, -100)).status, 200);
+  assert.match(sentMessages[1].text, /admins only/i);
+  assert.equal((await invoke(23, 42, 42)).status, 200);
+  assert.match(sentMessages[2].text, /Channel members: 27/);
+  assert.match(sentMessages[2].text, /Forecasts: 1/);
+  assert.match(sentMessages[2].text, /Open events: 1/);
+  assert.match(sentMessages[2].text, /Scheduled posts: 1/);
+  assert.equal(sentMessages[2].chat_id, 42);
+  db.close();
+});
