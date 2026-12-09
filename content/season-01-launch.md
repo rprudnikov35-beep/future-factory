@@ -5,11 +5,11 @@
 **Promise:** Predict · Influence · Create<br>
 **Primary action:** make one forecast in the bot, then challenge one idea with evidence.
 
-The ten seed events are already loaded by `db/seed.sql`. The launch sequence below is ready for the channel. Replace `[CHANNEL LINK]` and `[BOT LINK]` once the actual public links are known. Keep the channel post and discussion group links consistent.
+The ten seed events are already loaded by `db/seed.sql`. Post 1 (“The factory is open”) has already been published. Posts 2–10 below are ready for the channel and use the live links. The public channel is [Future Factory Global](https://t.me/FutureFactoryGlobal); the bot is [FutureFactoryGlobalBot](https://t.me/FutureFactoryGlobalBot). No discussion-group link is included because a public group link has not been confirmed.
 
 ## Ready-to-post sequence
 
-### 1 — The factory is open
+### 1 — The factory is open (published)
 
 The future is not a spectator sport.
 
@@ -17,8 +17,8 @@ FUTURE FACTORY is where we **predict** what may happen, **influence** what deser
 
 Season 01: **The Next Human Era**. Ten measurable forecasts across AI, robotics, space, energy, and longevity. One season. Public rules. Results checked against evidence.
 
-Start here: [BOT LINK]<br>
-Follow the season: [CHANNEL LINK]
+Start here: https://t.me/FutureFactoryGlobalBot<br>
+Follow the season: https://t.me/FutureFactoryGlobal
 
 ### 2 — How a forecast works
 
@@ -28,7 +28,7 @@ Example: `/predict ai-ceo-2028 | 35 | The current systems still need human appro
 
 You may update your forecast until entries close. Your first forecast earns **5 FP**; when an event resolves, probability accuracy earns up to **50 FP**. FP is a reputation score inside FUTURE FACTORY, not money or a token.
 
-Open the bot → `/events` → make your first forecast: [BOT LINK]
+Open the bot → `/events` → make your first forecast: https://t.me/FutureFactoryGlobalBot
 
 ### 3 — Forecast #1: AI at the helm
 
@@ -36,7 +36,7 @@ Could an AI agent run a business doing at least **$10 million in annual revenue*
 
 The bar is deliberately high: public evidence, 12 consecutive months, and no human approval for routine decisions. A chatbot answering customers does not qualify.
 
-What probability would you give it? Forecast in the bot: [BOT LINK]
+What probability would you give it? Forecast in the bot: https://t.me/FutureFactoryGlobalBot
 
 ### 4 — Forecast #2: the humanoid reality check
 
@@ -44,7 +44,7 @@ Will 100,000 general-purpose humanoid robots ship to customers worldwide in 2028
 
 Announcements and factory capacity do not count. Delivered robots do. That distinction is where hype meets evidence.
 
-Forecast it, then tell us which bottleneck matters most: cost, safety, dexterity, or demand. [BOT LINK]
+Forecast it, then tell us which bottleneck matters most: cost, safety, dexterity, or demand. https://t.me/FutureFactoryGlobalBot
 
 ### 5 — Forecast #3: humans on the Moon
 
@@ -52,7 +52,7 @@ Will a crew member set foot on the Moon by 31 December 2028?
 
 An orbital flyby is not a landing. An uncrewed mission is not a crewed landing. The resolution rule is public before anyone predicts.
 
-Your probability—and the reason behind it? [BOT LINK]
+Your probability—and the reason behind it? https://t.me/FutureFactoryGlobalBot
 
 ### 6 — The community mission
 
@@ -62,7 +62,7 @@ Your probability—and the reason behind it? [BOT LINK]
 2. Challenge another forecast with a useful counterargument.
 3. Submit both in the bot for review.
 
-Reward: **20 FP** for a thoughtful, verifiable contribution. Agreement is not required. Start: `/missions` → [BOT LINK]
+Reward: **20 FP** for a thoughtful, verifiable contribution. Agreement is not required. Start: `/missions` → https://t.me/FutureFactoryGlobalBot
 
 ### 7 — One useful disagreement
 
@@ -70,7 +70,7 @@ Good forecasting is not about sounding certain. It is about saying **how likely*
 
 Choose one open forecast. Reply with: “I’m at __%. I’d move higher if __; lower if __.”
 
-Make your forecast in the bot, then discuss it in the group: [BOT LINK] · [GROUP LINK]
+Make your forecast in the bot: https://t.me/FutureFactoryGlobalBot · Follow channel updates: https://t.me/FutureFactoryGlobal
 
 ### 8 — Forecast #4: AI-made cinema
 
@@ -78,7 +78,7 @@ Can a feature film made primarily with AI win the top competition prize at Canne
 
 The rule is about the finished film and the award—not a viral clip or a technical demo.
 
-Make your call and share what would count as “AI-made” to you: [BOT LINK]
+Make your call and share what would count as “AI-made” to you: https://t.me/FutureFactoryGlobalBot
 
 ### 9 — From prediction to project
 
@@ -88,7 +88,7 @@ FUTURE FACTORY has three loops:
 **INFLUENCE** — improve the questions and surface evidence.<br>
 **CREATE** — turn a strong idea into a small real-world experiment.
 
-Have a practical idea? Send `/propose short-name | title | what to test` to the bot. [BOT LINK]
+Have a practical idea? Send `/propose short-name | title | what to test` to the bot: https://t.me/FutureFactoryGlobalBot
 
 ### 10 — Season checkpoint
 
@@ -96,7 +96,7 @@ The first season is open until **22 January 2027**. Ten questions are live; fore
 
 New here? Make one forecast today. Already in? Use `/invite` to bring one person who will disagree thoughtfully. You earn 10 FP when they make their first forecast; then compare reasoning—not just scores.
 
-Enter the arena: [BOT LINK] · Follow updates: [CHANNEL LINK]
+Enter the arena: https://t.me/FutureFactoryGlobalBot · Follow updates: https://t.me/FutureFactoryGlobal
 
 ## Cadence and growth loop
 
@@ -109,8 +109,7 @@ Enter the arena: [BOT LINK] · Follow updates: [CHANNEL LINK]
 
 ## Manual publishing checklist
 
-1. Replace the three link placeholders.
-2. Publish posts 1 and 2 and pin post 2 or a combined welcome post.
-3. Publish post 3 after confirming `/events` returns the ten seeded events.
-4. Make the bot and group links easy to find in the channel profile.
-5. Publish the rest on the cadence above; record actual post links in a simple sheet.
+1. Post 1 is already published; publish post 2 next and pin it as the forecast how-to.
+2. Confirm `/events` returns the ten seeded events before publishing post 3.
+3. Make the bot link easy to find in the channel profile.
+4. Publish the rest on the cadence above; record actual post links in a simple sheet.
