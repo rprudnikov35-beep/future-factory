@@ -72,7 +72,7 @@ Choose one open forecast. Reply with: “I’m at __%. I’d move higher if __; 
 
 Make your forecast in the bot: https://t.me/FutureFactoryGlobalBot · Follow channel updates: https://t.me/FutureFactoryGlobal
 
-### 8 — Forecast #4: AI-made cinema
+### 8 — Forecast #4: AI-made cinema (published)
 
 Can a feature film made primarily with AI win the top competition prize at Cannes, Venice, or Berlinale by the end of 2028?
 
