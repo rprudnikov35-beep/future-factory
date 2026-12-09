@@ -43,6 +43,7 @@ const commands = [
   ["mission_submit", "Submit mission work"],
   ["invite", "Invite a new participant"],
   ["leaderboard", "See top contributors"],
+  ["profile", "View your contribution stats"],
   ["points", "View your FP balance"],
   ["myid", "Show your Telegram ID"],
 ].map(([command, description]) => ({ command, description }));

@@ -78,6 +78,16 @@ interface LeaderboardRow {
   forecasts: number;
 }
 
+interface ProfileRow {
+  fp: number;
+  forecasts: number;
+  resolved_forecasts: number;
+  average_score: number | null;
+  missions_completed: number;
+  initiatives_proposed: number;
+  successful_invites: number;
+}
+
 interface ScheduledPostRow {
   id: number;
   slug: string;
@@ -124,6 +134,7 @@ function menuKeyboard(): MessageOptions {
         [{ text: "🎯 Missions", callback_data: "missions" }],
         [{ text: "📣 Invite someone", callback_data: "invite" }],
         [{ text: "🏆 Leaderboard", callback_data: "leaderboard" }],
+        [{ text: "👤 My profile", callback_data: "profile" }],
         [{ text: "⭐ My points", callback_data: "points" }],
       ],
     },
@@ -168,6 +179,43 @@ async function showLeaderboard(env: Env, token: string, chatId: number): Promise
     `${index + 1}. ${leader.label} — ${leader.points} FP · ${leader.forecasts} forecast${leader.forecasts === 1 ? "" : "s"}`,
   );
   await sendMessage(token, chatId, `🏆 FUTURE FACTORY leaderboard\n\n${rows.join("\n")}\n\nMake your first forecast with /events.`, menuKeyboard());
+}
+
+async function showProfile(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+): Promise<void> {
+  if (chatId !== telegramUserId) {
+    await sendMessage(token, chatId, "Open a private chat with the bot to view your profile.");
+    return;
+  }
+  const profile = await env.DB.prepare(`
+    SELECT
+      COALESCE((SELECT SUM(points) FROM point_ledger WHERE user_id = u.id), 0) AS fp,
+      (SELECT COUNT(*) FROM predictions p WHERE p.user_id = u.id) AS forecasts,
+      (SELECT COUNT(*) FROM predictions p JOIN event_results r ON r.event_id = p.event_id WHERE p.user_id = u.id) AS resolved_forecasts,
+      (SELECT ROUND(AVG(
+          50 * (1 - (p.confidence / 100.0 - CASE WHEN lower(r.outcome) = 'yes' THEN 1 ELSE 0 END)
+            * (p.confidence / 100.0 - CASE WHEN lower(r.outcome) = 'yes' THEN 1 ELSE 0 END))
+        ), 1)
+        FROM predictions p JOIN event_results r ON r.event_id = p.event_id
+        WHERE p.user_id = u.id AND p.confidence IS NOT NULL AND lower(r.outcome) IN ('yes', 'no')) AS average_score,
+      (SELECT COUNT(*) FROM mission_members mm WHERE mm.user_id = u.id AND mm.status = 'approved') AS missions_completed,
+      (SELECT COUNT(*) FROM initiatives i WHERE i.created_by = u.id) AS initiatives_proposed,
+      (SELECT COUNT(*) FROM referrals ref WHERE ref.inviter_user_id = u.id AND ref.status = 'qualified') AS successful_invites
+    FROM users u WHERE u.telegram_user_id = ?
+  `).bind(telegramUserId).first<ProfileRow>();
+  if (!profile) {
+    await sendMessage(token, chatId, "Send /start to create your profile, then try /profile again.");
+    return;
+  }
+  const average = profile.average_score === null ? "—" : `${Number(profile.average_score).toFixed(1)}/50`;
+  await sendMessage(token, chatId,
+    `👤 Your FUTURE FACTORY profile\n\n⭐ Reputation: ${profile.fp} FP\n🔭 Forecasts: ${profile.forecasts} (${profile.resolved_forecasts} resolved)\n📈 Average forecast score: ${average}\n🎯 Approved missions: ${profile.missions_completed}\n💡 Initiatives proposed: ${profile.initiatives_proposed}\n📣 Successful invites: ${profile.successful_invites}`,
+    menuKeyboard(),
+  );
 }
 
 async function publishScheduledPost(env: Env): Promise<void> {
@@ -1117,11 +1165,14 @@ async function handleCommand(
     case "/leaderboard":
       await showLeaderboard(env, token, chatId);
       return;
+    case "/profile":
+      await showProfile(env, token, chatId, telegramUserId);
+      return;
     case "/help":
       await sendMessage(
         token,
         chatId,
-        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/leaderboard — see top contributors\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
+        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/leaderboard — see top contributors\n/profile — view your contribution stats\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
         menuKeyboard(),
       );
       return;
@@ -1221,6 +1272,9 @@ async function handleCallback(
       return;
     case "leaderboard":
       await showLeaderboard(env, token, chatId);
+      return;
+    case "profile":
+      await showProfile(env, token, chatId, callback.from.id);
       return;
     default: {
       const eventMatch = callback.data?.match(/^event:(\d+)$/);

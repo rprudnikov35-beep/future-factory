@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.ts";
 
 const request = (path, options = {}) => new Request(`https://factory.test${path}`, options);
@@ -139,4 +140,58 @@ test("scheduled Worker posts one due item to the configured channel", async (t) 
   assert.equal(statements.length, 2);
   assert.match(statements[0].query, /SET status = 'publishing'/);
   assert.match(statements[1].query, /SET status = 'published'/);
+});
+
+test("private profile shows forecast, FP, mission, initiative, and invite stats", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let telegramMessage;
+  globalThis.fetch = async (_url, options) => {
+    telegramMessage = JSON.parse(options.body);
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"));
+  db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (42, 'Test')").run();
+  const eventId = Number(db.prepare("INSERT INTO events (slug, title, status) VALUES ('forecast', 'Forecast', 'resolved') RETURNING id").get().id);
+  db.prepare("INSERT INTO event_results (event_id, outcome) VALUES (?, 'yes')").run(eventId);
+  db.prepare("INSERT INTO predictions (event_id, user_id, prediction, confidence) VALUES (?, 1, 'Reasoned forecast', 80)").run(eventId);
+  db.prepare("INSERT INTO point_ledger (user_id, points, reason) VALUES (1, 5, 'first_prediction')").run();
+  const missionId = Number(db.prepare("INSERT INTO missions (slug, title) VALUES ('mission', 'Mission') RETURNING id").get().id);
+  db.prepare("INSERT INTO mission_members (mission_id, user_id, status) VALUES (?, 1, 'approved')").run(missionId);
+  db.prepare("INSERT INTO initiatives (slug, title, created_by) VALUES ('initiative', 'Initiative', 1)").run();
+  db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (43, 'Invitee')").run();
+  db.prepare("INSERT INTO referrals (inviter_user_id, invited_user_id, status) VALUES (1, 2, 'qualified')").run();
+
+  const database = {
+    prepare(query) {
+      const statement = {
+        params: [],
+        bind(...params) { this.params = params; return this; },
+        async first() { return db.prepare(query).get(...this.params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...this.params) }; },
+        async run() { const result = db.prepare(query).run(...this.params); return { meta: { changes: Number(result.changes) } }; },
+      };
+      return statement;
+    },
+    async batch() { return []; },
+  };
+  const response = await worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "profile-secret" },
+    body: JSON.stringify({
+      update_id: 11,
+      message: { from: { id: 42, first_name: "Test" }, chat: { id: 42 }, text: "/profile" },
+    }),
+  }), { DB: database, TELEGRAM_WEBHOOK_SECRET: "profile-secret", TELEGRAM_BOT_TOKEN: "test-only-token" });
+  db.close();
+
+  assert.equal(response.status, 200);
+  assert.match(telegramMessage.text, /Reputation: 5 FP/);
+  assert.match(telegramMessage.text, /Forecasts: 1 \(1 resolved\)/);
+  assert.match(telegramMessage.text, /Average forecast score: 48\.0\/50/);
+  assert.match(telegramMessage.text, /Approved missions: 1/);
+  assert.match(telegramMessage.text, /Initiatives proposed: 1/);
+  assert.match(telegramMessage.text, /Successful invites: 1/);
 });
