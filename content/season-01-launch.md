@@ -54,7 +54,7 @@ An orbital flyby is not a landing. An uncrewed mission is not a crewed landing. 
 
 Your probability—and the reason behind it? https://t.me/FutureFactoryGlobalBot
 
-### 6 — The community mission
+### 6 — The community mission (published)
 
 **FOUNDING SIGNAL is live.**
 
