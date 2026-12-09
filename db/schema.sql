@@ -145,7 +145,8 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
   telegram_message_id TEXT,
   last_error TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  published_at TEXT
+  published_at TEXT,
+  cancelled_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_predictions_event ON predictions(event_id);

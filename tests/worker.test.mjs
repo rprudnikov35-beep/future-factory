@@ -139,7 +139,9 @@ test("scheduled Worker posts one due item to the configured channel", async (t) 
   assert.equal(message.text, "Launch post");
   assert.equal(statements.length, 2);
   assert.match(statements[0].query, /SET status = 'publishing'/);
+  assert.match(statements[0].query, /cancelled_at IS NULL/);
   assert.match(statements[1].query, /SET status = 'published'/);
+  assert.match(statements[1].query, /cancelled_at IS NULL/);
 });
 
 test("private profile shows forecast, FP, mission, initiative, and invite stats", async (t) => {
@@ -214,6 +216,7 @@ test("admin dashboard is private and returns channel and product metrics", async
   db.prepare("INSERT INTO events (slug, title, status) VALUES ('open-question', 'Question', 'open')").run();
   db.prepare("INSERT INTO predictions (event_id, user_id, prediction, confidence) VALUES (1, 1, 'Reason', 60)").run();
   db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at) VALUES ('queued', 'Post', '2099-01-01T00:00:00Z')").run();
+  db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at, cancelled_at) VALUES ('already-cancelled', 'Post already cancelled', '2099-01-02T00:00:00Z', '2026-12-09T00:00:00Z')").run();
   db.prepare("INSERT INTO scheduled_posts (slug, body, scheduled_at, status, attempts, last_error) VALUES ('failed-post', 'Post to retry', '2020-01-01T00:00:00Z', 'failed', 3, 'temporary failure')").run();
 
   const database = {
@@ -262,5 +265,11 @@ test("admin dashboard is private and returns channel and product metrics", async
   assert.equal(retried.attempts, 0);
   assert.equal(retried.last_error, null);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'scheduled_post.retried'").get().count, 1);
+  assert.equal((await invoke(26, 42, 42, "/post_cancel queued")).status, 200);
+  assert.match(sentMessages[5].text, /was cancelled/);
+  assert.ok(db.prepare("SELECT cancelled_at FROM scheduled_posts WHERE slug = 'queued'").get().cancelled_at);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'scheduled_post.cancelled'").get().count, 1);
+  assert.equal((await invoke(27, 42, 42, "/post_queue")).status, 200);
+  assert.doesNotMatch(sentMessages[6].text, /already-cancelled|queued — scheduled/);
   db.close();
 });

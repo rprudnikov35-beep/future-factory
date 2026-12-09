@@ -7,6 +7,7 @@ const schema = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"
 const migration = readFileSync(new URL("../db/migrations/0001_initial.sql", import.meta.url), "utf8");
 const scheduledPostsMigration = readFileSync(new URL("../db/migrations/0002_scheduled_channel_posts.sql", import.meta.url), "utf8");
 const launchRescheduleMigration = readFileSync(new URL("../db/migrations/0003_reschedule_launch_post.sql", import.meta.url), "utf8");
+const cancelDuplicatePostsMigration = readFileSync(new URL("../db/migrations/0004_cancel_manual_duplicate_posts.sql", import.meta.url), "utf8");
 const seed = readFileSync(new URL("../db/seed.sql", import.meta.url), "utf8");
 
 test("Season 01 seed creates ten measurable forecasts and is safe to rerun", () => {
@@ -109,6 +110,24 @@ test("launch post schedule is moved to the requested UTC instant", () => {
       db.prepare("SELECT scheduled_at FROM scheduled_posts WHERE slug = 'season-01-launch'").get().scheduled_at,
       "2026-12-08T18:00:00Z",
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("duplicate manually published posts are cancelled without removing their history", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migration);
+    db.exec(scheduledPostsMigration);
+    db.exec(launchRescheduleMigration);
+    db.exec(cancelDuplicatePostsMigration);
+    const cancelled = db.prepare("SELECT COUNT(*) AS count FROM scheduled_posts WHERE cancelled_at IS NOT NULL").get().count;
+    const queued = db.prepare("SELECT COUNT(*) AS count FROM scheduled_posts WHERE status = 'scheduled' AND cancelled_at IS NULL").get().count;
+    const preserved = db.prepare("SELECT body FROM scheduled_posts WHERE slug = 'how-forecasts-work'").get();
+    assert.equal(cancelled, 9);
+    assert.equal(queued, 1);
+    assert.ok(preserved.body.includes("How a FUTURE FACTORY forecast works"));
   } finally {
     db.close();
   }

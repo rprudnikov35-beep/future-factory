@@ -226,8 +226,10 @@ async function publishScheduledPost(env: Env): Promise<void> {
   const post = await env.DB.prepare(`
     SELECT id, slug, body
     FROM scheduled_posts
-    WHERE (status = 'scheduled' AND scheduled_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    WHERE cancelled_at IS NULL AND (
+      (status = 'scheduled' AND scheduled_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
        OR (status = 'publishing' AND last_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes'))
+    )
     ORDER BY scheduled_at, id
     LIMIT 1
   `).first<ScheduledPostRow>();
@@ -237,7 +239,7 @@ async function publishScheduledPost(env: Env): Promise<void> {
     UPDATE scheduled_posts
     SET status = 'publishing', attempts = attempts + 1,
         last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = NULL
-    WHERE id = ? AND (
+    WHERE id = ? AND cancelled_at IS NULL AND (
       status = 'scheduled' OR
       (status = 'publishing' AND last_attempt_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes'))
     )
@@ -254,14 +256,14 @@ async function publishScheduledPost(env: Env): Promise<void> {
       UPDATE scheduled_posts
       SET status = 'published', published_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
           telegram_message_id = ?, last_error = NULL
-      WHERE id = ? AND status = 'publishing'
+      WHERE id = ? AND status = 'publishing' AND cancelled_at IS NULL
     `).bind(String(sent.message_id), post.id).run();
   } catch {
     await env.DB.prepare(`
       UPDATE scheduled_posts
       SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'scheduled' END,
           last_error = 'telegram_publish_failed'
-      WHERE id = ? AND status = 'publishing'
+      WHERE id = ? AND status = 'publishing' AND cancelled_at IS NULL
     `).bind(post.id).run();
     console.error("Scheduled channel post failed", post.slug);
   }
@@ -689,7 +691,7 @@ async function showAdminStats(
       (SELECT COUNT(*) FROM events WHERE status = 'open') AS events_open,
       (SELECT COUNT(*) FROM mission_members WHERE status = 'submitted') AS submissions_pending,
       (SELECT COUNT(*) FROM referrals WHERE status = 'qualified') AS referrals_qualified,
-      (SELECT COUNT(*) FROM scheduled_posts WHERE status = 'scheduled') AS posts_scheduled,
+      (SELECT COUNT(*) FROM scheduled_posts WHERE status = 'scheduled' AND cancelled_at IS NULL) AS posts_scheduled,
       (SELECT COUNT(*) FROM scheduled_posts WHERE status = 'failed') AS posts_failed
   `).first<{
     users_total: number;
@@ -733,7 +735,7 @@ async function showPostQueue(env: Env, token: string, chatId: number, telegramUs
   const posts = await env.DB.prepare(`
     SELECT slug, status, scheduled_at, attempts, last_error
     FROM scheduled_posts
-    WHERE status IN ('scheduled', 'failed', 'publishing')
+    WHERE cancelled_at IS NULL AND status IN ('scheduled', 'failed', 'publishing')
     ORDER BY scheduled_at ASC
     LIMIT 10
   `).all<{ slug: string; status: string; scheduled_at: string; attempts: number; last_error: string | null }>();
@@ -747,7 +749,7 @@ async function showPostQueue(env: Env, token: string, chatId: number, telegramUs
     const error = post.last_error ? ` — ${post.last_error.slice(0, 100)}` : "";
     return `• ${post.slug} — ${post.status} — ${time} (attempts: ${post.attempts})${error}`;
   });
-  await sendMessage(token, chatId, `Channel queue (up to 10 posts):\n\n${items.join("\n")}\n\nUse /post_retry slug to retry a failed post.`);
+  await sendMessage(token, chatId, `Channel queue (up to 10 posts):\n\n${items.join("\n")}\n\nUse /post_cancel slug to cancel a scheduled post or /post_retry slug to retry a failed post.`);
 }
 
 async function retryScheduledPost(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
@@ -784,6 +786,40 @@ async function retryScheduledPost(env: Env, token: string, chatId: number, teleg
   await sendMessage(token, chatId, result.meta.changes
     ? `Post “${slug}” is back in the queue and will be retried by the next publishing cycle.`
     : `Post “${slug}” changed before the retry could be applied. Check /post_queue.`);
+}
+
+async function cancelScheduledPost(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  const slug = text.trim().split(/\s+/, 2)[1];
+  if (!slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    await sendMessage(token, chatId, "Format: /post_cancel slug");
+    return;
+  }
+  const post = await env.DB.prepare("SELECT id FROM scheduled_posts WHERE slug = ? AND status = 'scheduled' AND cancelled_at IS NULL")
+    .bind(slug).first<{ id: number }>();
+  if (!post) {
+    await sendMessage(token, chatId, "No cancellable scheduled post was found with that slug.");
+    return;
+  }
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId).first<{ id: number }>();
+  const result = await env.DB.prepare(`
+    UPDATE scheduled_posts
+    SET cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE id = ? AND status = 'scheduled' AND cancelled_at IS NULL
+  `).bind(post.id).run();
+  if (result.meta.changes) {
+    await env.DB.prepare(`
+      INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json)
+      VALUES (?, 'scheduled_post.cancelled', 'scheduled_post', ?, ?)
+    `).bind(actor?.id ?? null, post.id, JSON.stringify({ slug })).run();
+  }
+  await sendMessage(token, chatId, result.meta.changes
+    ? `Post “${slug}” was cancelled and will not be published automatically.`
+    : `Post “${slug}” changed before cancellation. Check /post_queue.`);
 }
 
 function parseAdminEntry(text: string): { slug: string; title: string; description: string | null } | null {
@@ -1264,6 +1300,10 @@ async function handleCommand(
     await retryScheduledPost(env, token, chatId, telegramUserId, text.trim());
     return;
   }
+  if (command === "/post_cancel") {
+    await cancelScheduledPost(env, token, chatId, telegramUserId, text.trim());
+    return;
+  }
   if (command === "/admin_help") {
     if (!isAdmin(env, telegramUserId, chatId)) {
       await sendMessage(token, chatId, "This command is for admins only.");
@@ -1272,7 +1312,7 @@ async function handleCommand(
     await sendMessage(
       token,
       chatId,
-      "Admin commands:\n/admin_stats — view audience, activity, and publishing stats\n/post_queue — view scheduled and failed channel posts\n/post_retry slug — retry a failed channel post\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
+      "Admin commands:\n/admin_stats — view audience, activity, and publishing stats\n/post_queue — view scheduled and failed channel posts\n/post_cancel slug — cancel a scheduled channel post\n/post_retry slug — retry a failed channel post\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
     );
     return;
   }
