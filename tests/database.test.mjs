@@ -8,6 +8,7 @@ const migration = readFileSync(new URL("../db/migrations/0001_initial.sql", impo
 const scheduledPostsMigration = readFileSync(new URL("../db/migrations/0002_scheduled_channel_posts.sql", import.meta.url), "utf8");
 const launchRescheduleMigration = readFileSync(new URL("../db/migrations/0003_reschedule_launch_post.sql", import.meta.url), "utf8");
 const cancelDuplicatePostsMigration = readFileSync(new URL("../db/migrations/0004_cancel_manual_duplicate_posts.sql", import.meta.url), "utf8");
+const predictionDraftsMigration = readFileSync(new URL("../db/migrations/0005_prediction_drafts.sql", import.meta.url), "utf8");
 const seed = readFileSync(new URL("../db/seed.sql", import.meta.url), "utf8");
 
 test("Season 01 seed creates ten measurable forecasts and is safe to rerun", () => {
@@ -37,6 +38,20 @@ test("initial D1 migration includes every required table and referrals", () => {
     for (const table of ["users", "events", "predictions", "votes", "initiatives", "missions", "mission_members", "point_ledger", "event_results", "audit_logs", "webhook_updates", "referrals"]) {
       assert.ok(tables.has(table), `missing ${table}`);
     }
+  } finally {
+    db.close();
+  }
+});
+
+test("prediction drafts migration supports the button-driven forecast flow", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migration);
+    db.exec(predictionDraftsMigration);
+    const columns = db.prepare("PRAGMA table_info(prediction_drafts)").all();
+    assert.ok(columns.some((column) => column.name === "stage"));
+    assert.ok(columns.some((column) => column.name === "confidence"));
+    db.exec(predictionDraftsMigration);
   } finally {
     db.close();
   }

@@ -105,6 +105,53 @@ test("bot responses and button labels are English", async (t) => {
   assert.doesNotMatch(source, /[\u0400-\u04FF]/u);
 });
 
+test("selecting an open event shows probability buttons and a custom-value option", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const telegramMessages = [];
+  globalThis.fetch = async (_url, options) => {
+    telegramMessages.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = {
+    prepare(query) {
+      return {
+        bind() { return this; },
+        async run() { return { meta: { changes: 1 } }; },
+        async first() {
+          return query.includes("FROM events WHERE id = ?")
+            ? { id: 7, slug: "ai-forecast", title: "AI forecast", description: "A measurable question." }
+            : null;
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "webhook-test" },
+    body: JSON.stringify({
+      update_id: 11,
+      callback_query: {
+        id: "callback-1",
+        from: { id: 42 },
+        data: "event:7",
+        message: { chat: { id: 42 } },
+      },
+    }),
+  }), { TELEGRAM_WEBHOOK_SECRET: "webhook-test", TELEGRAM_BOT_TOKEN: "test-only-token", DB: db });
+
+  assert.equal(response.status, 200);
+  const message = telegramMessages.find((item) => item.text?.includes("How likely is this outcome?"));
+  assert.ok(message);
+  assert.match(message.text, /choose a probability/i);
+  assert.doesNotMatch(message.text, /\/predict ai-forecast/);
+  const buttons = message.reply_markup.inline_keyboard.flat();
+  assert.ok(buttons.some((button) => button.text === "0%"));
+  assert.ok(buttons.some((button) => button.text === "100%"));
+  assert.ok(buttons.some((button) => button.callback_data === "forecast_custom:7"));
+});
+
 test("scheduled Worker posts one due item to the configured channel", async (t) => {
   const originalFetch = globalThis.fetch;
   let message;

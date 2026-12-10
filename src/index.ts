@@ -94,6 +94,13 @@ interface ScheduledPostRow {
   body: string;
 }
 
+interface PredictionDraftRow {
+  event_id: number;
+  stage: "awaiting_confidence" | "awaiting_custom_confidence" | "awaiting_reason";
+  confidence: number | null;
+  title: string;
+}
+
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -317,11 +324,15 @@ async function showEvent(env: Env, token: string, chatId: number, eventId: numbe
   }
 
   const description = event.description ? `\n\n${event.description}` : "";
-  await sendMessage(
-    token,
-    chatId,
-    `${event.title}${description}\n\nSubmit your probability and rationale:\n/predict ${event.slug} | 70 | I think so because...\n\nYour first forecast earns +5 FP. After the event resolves, accuracy earns up to +50 FP.`,
-    { reply_markup: { inline_keyboard: [[{ text: "↩️ Back to events", callback_data: "events" }]] } },
+  const keyboard: InlineKeyboardButton[][] = [
+    [0, 10, 20, 30, 40].map((value) => ({ text: `${value}%`, callback_data: `forecast_confidence:${event.id}:${value}` })),
+    [50, 60, 70, 80, 90, 100].map((value) => ({ text: `${value}%`, callback_data: `forecast_confidence:${event.id}:${value}` })),
+    [{ text: "✏️ Enter another probability", callback_data: `forecast_custom:${event.id}` }],
+    [{ text: "↩️ Back to events", callback_data: "events" }],
+  ];
+  await sendMessage(token, chatId,
+    `${event.title}${description}\n\nHow likely is this outcome? Choose a probability, or enter your own number from 0 to 100. You can add a short reason on the next step.`,
+    { reply_markup: { inline_keyboard: keyboard } },
   );
 }
 
@@ -521,9 +532,20 @@ async function savePrediction(
     return;
   }
 
+  const firstForecast = await storePrediction(env, event.id, user.id, confidence, prediction.trim());
+  await sendMessage(token, chatId, `Forecast saved: ${confidence}% ✅${firstForecast ? "\nFirst forecast: +5 FP." : ""}\nYou can update it until the event closes.`, menuKeyboard());
+}
+
+async function storePrediction(
+  env: Env,
+  eventId: number,
+  userId: number,
+  confidence: number,
+  rationale: string,
+): Promise<boolean> {
   const priorForecast = await env.DB.prepare(
     "SELECT id FROM predictions WHERE user_id = ? LIMIT 1",
-  ).bind(user.id).first<{ id: number }>();
+  ).bind(userId).first<{ id: number }>();
   const statements = [env.DB.prepare(`
     INSERT INTO predictions (event_id, user_id, prediction, confidence)
     VALUES (?, ?, ?, ?)
@@ -531,27 +553,123 @@ async function savePrediction(
       prediction = excluded.prediction,
       confidence = excluded.confidence,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  `).bind(event.id, user.id, prediction.trim(), confidence)];
+  `).bind(eventId, userId, rationale || "No rationale provided.", confidence)];
 
   if (!priorForecast) statements.push(env.DB.prepare(`
     INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key)
     VALUES (?, 5, 'first_prediction', 'event', ?, ?)
   `)
-    .bind(user.id, event.id, `prediction:first:${user.id}`));
+    .bind(userId, eventId, `prediction:first:${userId}`));
   if (!priorForecast) {
     statements.push(env.DB.prepare(`
       UPDATE referrals SET status = 'qualified', qualified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       WHERE invited_user_id = ? AND status = 'pending'
-    `).bind(user.id));
+    `).bind(userId));
     statements.push(env.DB.prepare(`
       INSERT OR IGNORE INTO point_ledger (user_id, points, reason, reference_type, reference_id, idempotency_key)
       SELECT inviter_user_id, 10, 'active_referral', 'referral', id, 'referral:active:' || invited_user_id
       FROM referrals WHERE invited_user_id = ? AND status = 'qualified'
-    `).bind(user.id));
+    `).bind(userId));
   }
   await env.DB.batch(statements);
+  return !priorForecast;
+}
 
-  await sendMessage(token, chatId, `Forecast saved: ${confidence}% ✅${priorForecast ? "" : "\nFirst forecast: +5 FP."}\nYou can update it until the event closes.`, menuKeyboard());
+async function openForecastDraft(
+  env: Env,
+  token: string,
+  chatId: number,
+  telegramUserId: number,
+  eventId: number,
+  stage: "awaiting_confidence" | "awaiting_custom_confidence",
+): Promise<boolean> {
+  const event = await env.DB.prepare(
+    "SELECT id FROM events WHERE id = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+  ).bind(eventId).first<{ id: number }>();
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId).first<{ id: number }>();
+  if (!event || !user) {
+    await sendMessage(token, chatId, event ? "Send /start to create your profile, then try again." : "This event is unavailable or closed.", menuKeyboard());
+    return false;
+  }
+  await env.DB.prepare(`
+    INSERT INTO prediction_drafts (user_id, event_id, stage, confidence)
+    VALUES (?, ?, ?, NULL)
+    ON CONFLICT(user_id) DO UPDATE SET
+      event_id = excluded.event_id, stage = excluded.stage, confidence = NULL,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  `).bind(user.id, event.id, stage).run();
+  if (stage === "awaiting_custom_confidence") {
+    await sendMessage(token, chatId, "Type one whole-number probability from 0 to 100 (for example: 67).", {
+      reply_markup: { inline_keyboard: [[{ text: "Cancel forecast", callback_data: "forecast_cancel" }]] },
+    });
+  }
+  return true;
+}
+
+async function promptForRationale(env: Env, token: string, chatId: number, telegramUserId: number, eventId: number, confidence: number): Promise<void> {
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId).first<{ id: number }>();
+  if (!user) return;
+  await env.DB.prepare(`
+    UPDATE prediction_drafts SET stage = 'awaiting_reason', confidence = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE user_id = ? AND event_id = ?
+  `).bind(confidence, user.id, eventId).run();
+  await sendMessage(token, chatId, `Your probability: ${confidence}%. Add a short reason, or submit without one.`, {
+    reply_markup: { inline_keyboard: [
+      [{ text: "✅ Submit without a reason", callback_data: "forecast_submit" }],
+      [{ text: "✏️ Add a reason", callback_data: "forecast_reason" }],
+      [{ text: "Cancel forecast", callback_data: "forecast_cancel" }],
+    ] },
+  });
+}
+
+async function completeForecastDraft(env: Env, token: string, chatId: number, telegramUserId: number, rationale = ""): Promise<void> {
+  const draft = await env.DB.prepare(`
+    SELECT d.event_id, d.stage, d.confidence, e.title
+    FROM prediction_drafts d JOIN users u ON u.id = d.user_id JOIN events e ON e.id = d.event_id
+    WHERE u.telegram_user_id = ? AND d.stage = 'awaiting_reason' AND e.status = 'open'
+      AND (e.closes_at IS NULL OR e.closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  `).bind(telegramUserId).first<PredictionDraftRow>();
+  if (!draft || draft.confidence === null) {
+    await env.DB.prepare("DELETE FROM prediction_drafts WHERE user_id = (SELECT id FROM users WHERE telegram_user_id = ?)")
+      .bind(telegramUserId).run();
+    await sendMessage(token, chatId, "That forecast is no longer available. Choose an open event to start again.", menuKeyboard());
+    return;
+  }
+  if (rationale.length > 1200) {
+    await sendMessage(token, chatId, "Please keep the reason under 1,200 characters, or use the submit-without-reason button.");
+    return;
+  }
+  const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId).first<{ id: number }>();
+  if (!user) return;
+  const firstForecast = await storePrediction(env, draft.event_id, user.id, draft.confidence, rationale.trim());
+  await env.DB.prepare("DELETE FROM prediction_drafts WHERE user_id = ?").bind(user.id).run();
+  await sendMessage(token, chatId, `Forecast saved for “${draft.title}”: ${draft.confidence}% ✅${firstForecast ? "\nFirst forecast: +5 FP." : ""}\nYou can update it until the event closes.`, menuKeyboard());
+}
+
+async function handleForecastDraftText(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<boolean> {
+  const draft = await env.DB.prepare(`
+    SELECT d.event_id, d.stage, d.confidence, e.title
+    FROM prediction_drafts d JOIN users u ON u.id = d.user_id JOIN events e ON e.id = d.event_id
+    WHERE u.telegram_user_id = ?
+  `).bind(telegramUserId).first<PredictionDraftRow>();
+  if (!draft) return false;
+  if (draft.stage === "awaiting_custom_confidence") {
+    const value = text.trim();
+    if (!/^\d{1,3}$/.test(value) || Number(value) > 100) {
+      await sendMessage(token, chatId, "Enter a whole number from 0 to 100, for example 67.");
+      return true;
+    }
+    await promptForRationale(env, token, chatId, telegramUserId, draft.event_id, Number(value));
+    return true;
+  }
+  if (draft.stage === "awaiting_reason") {
+    await completeForecastDraft(env, token, chatId, telegramUserId, text.trim());
+    return true;
+  }
+  return false;
 }
 
 async function recordVote(
@@ -1254,6 +1372,10 @@ async function handleCommand(
   telegramUserId: number,
   text: string,
 ): Promise<void> {
+  if (!text.trim().startsWith("/")) {
+    const handled = await handleForecastDraftText(env, token, chatId, telegramUserId, text);
+    if (handled) return;
+  }
   const command = text.trim().split(/\s+/, 1)[0].split("@")[0].toLowerCase();
 
   if (command === "/event_add") {
@@ -1340,7 +1462,7 @@ async function handleCommand(
       await sendMessage(
         token,
         chatId,
-        "Bot commands:\n/start — main menu\n/events — open events\n/predict slug | 0–100 | rationale — make a probability forecast\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/leaderboard — see top contributors\n/profile — view your contribution stats\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
+        "Bot commands:\n/start — main menu\n/events — browse open forecasts and submit with buttons\n/predict slug | 0–100 | rationale — optional direct forecast command\n/vote slug | choice — submit or update a vote\n/results slug — see vote totals\n/initiatives — community initiatives\n/propose slug | title | description — propose an initiative\n/missions — open missions\n/join mission-slug — join a mission\n/mission_submit mission-slug | result — submit your work\n/invite — personal invite link (+10 FP for a new active participant)\n/leaderboard — see top contributors\n/profile — view your contribution stats privately\n/points — your FP balance\n/myid — show your Telegram ID\n/help — this help message",
         menuKeyboard(),
       );
       return;
@@ -1448,6 +1570,27 @@ async function handleCallback(
       const eventMatch = callback.data?.match(/^event:(\d+)$/);
       const missionMatch = callback.data?.match(/^mission:(\d+)$/);
       const joinMatch = callback.data?.match(/^join_mission:(\d+)$/);
+      const forecastMatch = callback.data?.match(/^forecast_confidence:(\d+):(\d{1,3})$/);
+      const customMatch = callback.data?.match(/^forecast_custom:(\d+)$/);
+      if (callback.data === "forecast_cancel") {
+        await env.DB.prepare("DELETE FROM prediction_drafts WHERE user_id = (SELECT id FROM users WHERE telegram_user_id = ?)")
+          .bind(callback.from.id).run();
+        await sendMessage(token, chatId, "Forecast cancelled.", menuKeyboard());
+      } else if (callback.data === "forecast_submit") {
+        await completeForecastDraft(env, token, chatId, callback.from.id);
+      } else if (callback.data === "forecast_reason") {
+        await sendMessage(token, chatId, "Type a short reason for your forecast. It will be saved when you send it.", {
+          reply_markup: { inline_keyboard: [[{ text: "Cancel forecast", callback_data: "forecast_cancel" }]] },
+        });
+      } else if (forecastMatch) {
+        const eventId = Number(forecastMatch[1]);
+        const confidence = Number(forecastMatch[2]);
+        if (confidence <= 100 && await openForecastDraft(env, token, chatId, callback.from.id, eventId, "awaiting_confidence")) {
+          await promptForRationale(env, token, chatId, callback.from.id, eventId, confidence);
+        }
+      } else if (customMatch) {
+        await openForecastDraft(env, token, chatId, callback.from.id, Number(customMatch[1]), "awaiting_custom_confidence");
+      }
       if (eventMatch) await showEvent(env, token, chatId, Number(eventMatch[1]));
       else if (missionMatch) await showMission(env, token, chatId, Number(missionMatch[1]));
       else if (joinMatch) await joinMission(env, token, chatId, callback.from.id, Number(joinMatch[1]));
