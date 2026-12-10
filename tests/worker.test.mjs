@@ -152,6 +152,49 @@ test("selecting an open event shows probability buttons and a custom-value optio
   assert.ok(buttons.some((button) => button.callback_data === "forecast_custom:7"));
 });
 
+test("forecast deep links open the requested event directly from /start", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const telegramMessages = [];
+  globalThis.fetch = async (_url, options) => {
+    telegramMessages.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = {
+    prepare(query) {
+      return {
+        bind() { return this; },
+        async run() { return { meta: { changes: 1 } }; },
+        async first() {
+          if (query.includes("FROM events WHERE slug = ?")) return { id: 7 };
+          if (query.includes("FROM events WHERE id = ?")) {
+            return { id: 7, slug: "ai-ceo-2028", title: "Will an AI agent run a $10M business?", description: "A measurable question." };
+          }
+          return null;
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "webhook-test" },
+    body: JSON.stringify({
+      update_id: 12,
+      message: {
+        from: { id: 42 },
+        chat: { id: 42 },
+        text: "/start event_ai-ceo-2028",
+      },
+    }),
+  }), { TELEGRAM_WEBHOOK_SECRET: "webhook-test", TELEGRAM_BOT_TOKEN: "test-only-token", DB: db });
+
+  assert.equal(response.status, 200);
+  const forecastMessage = telegramMessages.find((item) => item.text?.includes("Will an AI agent run a $10M business?"));
+  assert.ok(forecastMessage);
+  assert.ok(forecastMessage.reply_markup.inline_keyboard.flat().some((button) => button.callback_data === "forecast_custom:7"));
+});
+
 test("scheduled Worker posts one due item to the configured channel", async (t) => {
   const originalFetch = globalThis.fetch;
   let message;

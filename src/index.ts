@@ -336,6 +336,17 @@ async function showEvent(env: Env, token: string, chatId: number, eventId: numbe
   );
 }
 
+async function showEventBySlug(env: Env, token: string, chatId: number, slug: string): Promise<void> {
+  const event = await env.DB.prepare(
+    "SELECT id FROM events WHERE slug = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+  ).bind(slug).first<{ id: number }>();
+  if (!event) {
+    await sendMessage(token, chatId, "That forecast is unavailable or closed. Choose from the current open forecasts:", menuKeyboard());
+    return;
+  }
+  await showEvent(env, token, chatId, event.id);
+}
+
 async function showInitiatives(env: Env, token: string, chatId: number): Promise<void> {
   const result = await env.DB.prepare(
     "SELECT slug, title, description FROM initiatives WHERE status IN ('approved', 'active') ORDER BY created_at DESC LIMIT 5",
@@ -1440,8 +1451,16 @@ async function handleCommand(
   }
 
   switch (command) {
-    case "/start":
-      await recordReferral(env, telegramUserId, text.trim().split(/\s+/, 2)[1]);
+    case "/start": {
+      const startPayload = text.trim().split(/\s+/, 2)[1];
+      await recordReferral(env, telegramUserId, startPayload);
+      const forecastLink = startPayload?.match(/^event_([a-z0-9]+(?:-[a-z0-9]+)*)$/);
+      if (forecastLink) {
+        await sendMessage(token, chatId,
+          "Welcome to FUTURE FACTORY — Predict · Influence · Create. FP is an internal contribution score, not money or a token.");
+        await showEventBySlug(env, token, chatId, forecastLink[1]);
+        return;
+      }
       await sendMessage(
         token,
         chatId,
@@ -1449,6 +1468,7 @@ async function handleCommand(
         menuKeyboard(),
       );
       return;
+    }
     case "/invite":
       await showInvite(env, token, chatId, telegramUserId);
       return;
