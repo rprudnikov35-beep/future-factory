@@ -1,3 +1,14 @@
+interface WorkersAI {
+  run(
+    model: string,
+    input: {
+      messages: Array<{ role: "system" | "user"; content: string }>;
+      max_tokens?: number;
+      temperature?: number;
+    }
+  ): Promise<{ response?: string }>;
+}
+
 interface D1Meta {
   changes: number;
 }
