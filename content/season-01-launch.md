@@ -15,7 +15,7 @@ The future is not a spectator sport.
 
 FUTURE FACTORY is where we **predict** what may happen, **influence** what deserves attention, and **create** what should exist.
 
-Season 01: **The Next Human Era**. Ten measurable forecasts across AI, robotics, space, energy, and longevity. One season. Public rules. Results checked against evidence.
+Season 01: **The Next Human Era**. Four currently published forecasts across AI, robotics, space, and cinema; more questions will be added as they go live. One season. Public rules. Results checked against evidence.
 
 Start here: https://t.me/FutureFactoryGlobalBot<br>
 Follow the season: https://t.me/FutureFactoryGlobal
@@ -60,21 +60,21 @@ Your probability—and the reason behind it? https://t.me/FutureFactoryGlobalBot
 
 1. Pick one Season 01 event and submit a probability with one reason or source.
 2. Challenge another forecast with a useful counterargument.
-3. Submit both in the bot for review.
+3. Submit both in one message in the bot using the labels `Forecast:` and `Counterargument:`. The bot checks that both parts are present and that the submission contains enough detail.
 
-Reward: **20 FP** for a thoughtful, verifiable contribution. Agreement is not required. Start: `/missions` → https://t.me/FutureFactoryGlobalBot
+Reward: **20 FP**, credited automatically when the submission passes the basic checks. No manual review queue. Agreement is not required. Start: `/missions` → https://t.me/FutureFactoryGlobalBot
 
 ### 7 — One useful disagreement (published)
 
 Good forecasting is not about sounding certain. It is about saying **how likely**, **why**, and **what would change your mind**.
 
-Choose one open forecast. Reply with: “I’m at __%. I’d move higher if __; lower if __.”
+Choose one open forecast. Reply with: “I’m at 35%. I’d move higher if [specific new evidence appeared]; I’d move lower if [a clear counter-signal emerged].” Replace 35% with your own probability and make both conditions testable.
 
 Make your forecast in the bot: https://t.me/FutureFactoryGlobalBot · Follow channel updates: https://t.me/FutureFactoryGlobal
 
 ### 8 — Forecast #4: AI-made cinema (published)
 
-Can a feature film made primarily with AI win the top competition prize at Cannes, Venice, or Berlinale by the end of 2028?
+**Forecast #4:** Can a feature film made primarily with AI win the top competition prize at Cannes, Venice, or Berlinale by the end of 2028?
 
 The rule is about the finished film and the award—not a viral clip or a technical demo.
 
@@ -92,7 +92,7 @@ Have a practical idea? Send `/propose short-name | title | what to test` to the 
 
 ### 10 — Season checkpoint (published)
 
-The first season is open until **22 January 2027**. Ten questions are live; forecasts can be updated before the entry window closes.
+The first season is open until **22 January 2027**. Four questions are currently live; more will be added during the season. Forecasts can be updated before each question’s entry window closes.
 
 New here? Make one forecast today. Already in? Use `/invite` to bring one person who will disagree thoughtfully. You earn 10 FP when they make their first forecast; then compare reasoning—not just scores.
 
