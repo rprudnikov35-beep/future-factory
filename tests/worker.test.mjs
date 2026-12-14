@@ -479,3 +479,74 @@ test("AI draft generation is admin-only and limited to two drafts per 24 hours",
   assert.equal(aiCalls, 0);
   db.close();
 });
+
+
+test("Founding Signal submissions are auto-approved and credited once", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const sentMessages = [];
+  globalThis.fetch = async (_url, options) => {
+    sentMessages.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"));
+  db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (42, 'Test')").run();
+  const missionId = Number(db.prepare(
+    "INSERT INTO missions (slug, title, points_reward, status) VALUES ('founding-signal', 'Founding Signal', 20, 'open') RETURNING id",
+  ).get().id);
+  const memberId = Number(db.prepare(
+    "INSERT INTO mission_members (mission_id, user_id, status) VALUES (?, 1, 'joined') RETURNING id",
+  ).get(missionId).id);
+
+  const database = {
+    prepare(query) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return db.prepare(query).get(...params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...params) }; },
+        async run() {
+          const result = db.prepare(query).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+      };
+    },
+    async batch(statements) {
+      return statements.map((statement) => {
+        const result = db.prepare(statement.query).run(...statement.params);
+        return { meta: { changes: Number(result.changes) } };
+      });
+    },
+  };
+
+  const invoke = (updateId, submission) => worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "mission-secret" },
+    body: JSON.stringify({
+      update_id: updateId,
+      message: {
+        from: { id: 42, first_name: "Test" },
+        chat: { id: 42 },
+        text: `/mission_submit founding-signal | ${submission}`,
+      },
+    }),
+  }), {
+    DB: database,
+    TELEGRAM_WEBHOOK_SECRET: "mission-secret",
+    TELEGRAM_BOT_TOKEN: "test-only-token",
+  });
+
+  const valid = "Forecast: I assign a 65% probability that an AI system will complete a peer-reviewed scientific discovery by 2030, because research agents are improving at literature synthesis and experiment planning. Counterargument: benchmark gains may not transfer to reproducible discoveries, and human verification may remain the bottleneck.";
+  assert.equal((await invoke(1001, valid)).status, 200);
+  assert.equal(db.prepare("SELECT status, submission_text FROM mission_members WHERE id = ?").get(memberId).status, "approved");
+  assert.equal(db.prepare("SELECT points FROM point_ledger WHERE user_id = 1 AND reason = 'mission_completed_auto'").get().points, 20);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM point_ledger WHERE idempotency_key = ?").get(`mission:${missionId}:user:1`).count, 1);
+  assert.match(sentMessages.at(-1).text, /20 FP credited/);
+
+  assert.equal((await invoke(1002, valid)).status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM point_ledger WHERE idempotency_key = ?").get(`mission:${missionId}:user:1`).count, 1);
+  assert.match(sentMessages.at(-1).text, /already been approved/);
+  db.close();
+});
