@@ -502,16 +502,18 @@ test("Founding Signal submissions are auto-approved and credited once", async (t
 
   const database = {
     prepare(query) {
-      let params = [];
-      return {
-        bind(...values) { params = values; return this; },
-        async first() { return db.prepare(query).get(...params) ?? null; },
-        async all() { return { results: db.prepare(query).all(...params) }; },
+      const statement = {
+        query,
+        params: [],
+        bind(...values) { this.params = values; return this; },
+        async first() { return db.prepare(query).get(...this.params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...this.params) }; },
         async run() {
-          const result = db.prepare(query).run(...params);
+          const result = db.prepare(query).run(...this.params);
           return { meta: { changes: Number(result.changes) } };
         },
       };
+      return statement;
     },
     async batch(statements) {
       return statements.map((statement) => {
