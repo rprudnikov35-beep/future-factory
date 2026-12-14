@@ -472,14 +472,14 @@ async function submitMission(
   }
 
   const member = await env.DB.prepare(`
-    SELECT mm.id, mm.status, m.title
+    SELECT mm.id, mm.status, mm.user_id, m.id AS mission_id, m.title, m.points_reward
     FROM mission_members mm
     JOIN missions m ON m.id = mm.mission_id
     JOIN users u ON u.id = mm.user_id
     WHERE m.slug = ? AND u.telegram_user_id = ? AND m.status = 'open'
   `)
     .bind(slug, telegramUserId)
-    .first<{ id: number; status: string; title: string }>();
+    .first<{ id: number; status: string; user_id: number; mission_id: number; title: string; points_reward: number }>();
   if (!member) {
     await sendMessage(token, chatId, "You are not registered for this mission. Join it first with /missions.");
     return;
@@ -489,7 +489,38 @@ async function submitMission(
     return;
   }
   if (member.status === "submitted") {
-    await sendMessage(token, chatId, "Your submission is already with an admin for review.");
+    await sendMessage(token, chatId, "Your submission is already in the review queue.");
+    return;
+  }
+
+  if (slug === "founding-signal") {
+    const hasForecast = /forecast\s*:/i.test(submission);
+    const hasCounterargument = /counterargument\s*:/i.test(submission);
+    if (submission.length < 120 || !hasForecast || !hasCounterargument) {
+      await sendMessage(token, chatId,
+        "To qualify for the automatic 20 FP reward, submit at least 120 characters and include both labeled sections:\n\nForecast: your event, probability, and reason.\nCounterargument: the strongest reason your forecast could be wrong.\n\nTry /mission_submit founding-signal | Forecast: ... Counterargument: ...");
+      return;
+    }
+    await env.DB.batch([
+      env.DB.prepare(`
+        UPDATE mission_members
+        SET status = 'approved', submission_text = ?,
+            completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = ? AND status IN ('joined', 'rejected')
+      `).bind(submission, member.id),
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO point_ledger
+          (user_id, points, reason, reference_type, reference_id, idempotency_key)
+        VALUES (?, ?, 'mission_completed_auto', 'mission', ?, ?)
+      `).bind(member.user_id, member.points_reward, member.mission_id,
+        `mission:${member.mission_id}:user:${member.user_id}`),
+      env.DB.prepare(`
+        INSERT INTO audit_logs (action, entity_type, entity_id, details_json)
+        VALUES ('mission.auto_approved', 'mission_member', ?, ?)
+      `).bind(member.id, JSON.stringify({ mission_id: member.mission_id, user_id: member.user_id, rule: "founding_signal_format_v1" })),
+    ]);
+    await sendMessage(token, chatId,
+      `Your FOUNDING SIGNAL submission passed the automatic checks. ${member.points_reward} FP credited ⭐\\nThank you for contributing!`);
     return;
   }
 
