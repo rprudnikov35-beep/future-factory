@@ -363,3 +363,119 @@ test("admin dashboard is private and returns channel and product metrics", async
   assert.doesNotMatch(sentMessages[6].text, /already-cancelled|queued — scheduled/);
   db.close();
 });
+
+
+test("AI draft command saves a private draft and never publishes it automatically", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const sentMessages = [];
+  const aiCalls = [];
+  globalThis.fetch = async (url, options) => {
+    sentMessages.push({ url: String(url), body: JSON.parse(options.body) });
+    return Response.json({ ok: true, result: { message_id: 88 } });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"));
+  const database = {
+    prepare(query) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return db.prepare(query).get(...params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...params) }; },
+        async run() {
+          const result = db.prepare(query).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+      };
+    },
+    async batch() { return []; },
+  };
+  const env = {
+    DB: database,
+    AI: {
+      async run(model, input) {
+        aiCalls.push({ model, input });
+        return { response: "Could AI agents make scientific discovery more accessible? Share one task you would trust an AI research assistant to tackle first." };
+      },
+    },
+    TELEGRAM_WEBHOOK_SECRET: "ai-secret",
+    TELEGRAM_BOT_TOKEN: "test-only-token",
+    TELEGRAM_ADMIN_IDS: "42",
+    TELEGRAM_CHANNEL_ID: "@factory_test",
+  };
+  const response = await worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "ai-secret" },
+    body: JSON.stringify({
+      update_id: 900,
+      message: { from: { id: 42, first_name: "Admin" }, chat: { id: 42 }, text: "/ai_draft AI agents in scientific research" },
+    }),
+  }), env);
+
+  assert.equal(response.status, 200);
+  assert.equal(aiCalls.length, 1);
+  assert.equal(aiCalls[0].model, "@cf/zai-org/glm-4.7-flash");
+  assert.match(aiCalls[0].input.messages[1].content, /AI agents in scientific research/);
+  const draft = db.prepare("SELECT status, body FROM ai_content_drafts").get();
+  assert.equal(draft.status, "draft");
+  assert.match(draft.body, /AI agents/);
+  assert.equal(sentMessages.length, 1);
+  assert.match(sentMessages[0].body.text, /has NOT been published/);
+  assert.equal(sentMessages[0].body.chat_id, 42);
+  db.close();
+});
+
+test("AI draft generation is admin-only and limited to two drafts per 24 hours", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const sentMessages = [];
+  let aiCalls = 0;
+  globalThis.fetch = async (_url, options) => {
+    sentMessages.push(JSON.parse(options.body));
+    return Response.json({ ok: true, result: {} });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8"));
+  db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (42, 'Admin')").run();
+  db.prepare("INSERT INTO ai_content_drafts (topic, body, model) VALUES ('one', 'Draft one', 'test'), ('two', 'Draft two', 'test')").run();
+  const database = {
+    prepare(query) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return db.prepare(query).get(...params) ?? null; },
+        async all() { return { results: db.prepare(query).all(...params) }; },
+        async run() {
+          const result = db.prepare(query).run(...params);
+          return { meta: { changes: Number(result.changes) } };
+        },
+      };
+    },
+    async batch() { return []; },
+  };
+  const env = {
+    DB: database,
+    AI: { async run() { aiCalls += 1; return { response: "A generated draft." }; } },
+    TELEGRAM_WEBHOOK_SECRET: "ai-secret",
+    TELEGRAM_BOT_TOKEN: "test-only-token",
+    TELEGRAM_ADMIN_IDS: "42",
+  };
+  const invoke = (updateId, userId, chatId) => worker.fetch(request("/telegram/webhook", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "ai-secret" },
+    body: JSON.stringify({
+      update_id: updateId,
+      message: { from: { id: userId }, chat: { id: chatId }, text: "/ai_draft another topic" },
+    }),
+  }), env);
+
+  assert.equal((await invoke(901, 99, 99)).status, 200);
+  assert.match(sentMessages[0].text, /admins only/i);
+  assert.equal((await invoke(902, 42, 42)).status, 200);
+  assert.match(sentMessages[1].text, /2 drafts per rolling 24 hours/);
+  assert.equal(aiCalls, 0);
+  db.close();
+});
