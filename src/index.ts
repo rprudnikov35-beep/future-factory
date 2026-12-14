@@ -6,6 +6,7 @@ interface Env {
   TELEGRAM_BOT_USERNAME?: string;
   TELEGRAM_CHANNEL_URL?: string;
   TELEGRAM_CHANNEL_ID?: string;
+  AI?: WorkersAI;
 }
 
 interface TelegramUser {
@@ -1376,6 +1377,171 @@ async function resolveEvent(
   await sendMessage(token, chatId, `Result for “${event.title}” recorded (${outcome.toUpperCase()}). Forecasts scored for probability accuracy, up to 50 FP. Event closed ✅`);
 }
 
+
+async function createAiDraft(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  if (!env.AI) {
+    await sendMessage(token, chatId, "AI drafting is not enabled yet. The Workers AI binding must be connected first.");
+    return;
+  }
+  const brief = text.trim().replace(/^\/ai_draft(?:@\w+)?/i, "").trim();
+  if (!brief || brief.length > 1000) {
+    await sendMessage(token, chatId, "Format:\n/ai_draft topic or source notes\n\nKeep the brief under 1,000 characters. Include source details when making factual claims.");
+    return;
+  }
+
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS count FROM ai_content_drafts WHERE created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')").first<{ count: number }>();
+  if (Number(recent?.count ?? 0) >= 2) {
+    await sendMessage(token, chatId, "The AI drafting limit is 2 drafts per rolling 24 hours. This keeps the MVP inside a conservative usage budget. Try again later.");
+    return;
+  }
+
+  const actor = await env.DB.prepare("SELECT id FROM users WHERE telegram_user_id = ?")
+    .bind(telegramUserId)
+    .first<{ id: number }>();
+  const model = "@cf/zai-org/glm-4.7-flash";
+  try {
+    const generated = await env.AI.run(model, {
+      messages: [
+        {
+          role: "system",
+          content: "You are the editorial co-pilot for FUTURE FACTORY, a global community exploring and shaping the future. Write in clear, natural English for an international Telegram audience. Create one concise post of 90–140 words with a strong opening, one useful idea, and one specific discussion question or action. Be evidence-first. Never invent facts, statistics, dates, quotes, sources, or citations. If the brief does not provide evidence for a factual claim, frame it as a possibility or question rather than a fact. Avoid hype, generic motivational language, and promotional spam. Output only the finished post, with no explanation or labels."
+        },
+        {
+          role: "user",
+          content: "Create one FUTURE FACTORY Telegram post from this brief:\n\n" + brief
+        }
+      ],
+      max_tokens: 450,
+      temperature: 0.4
+    });
+    const body = generated.response?.trim();
+    if (!body || body.length > 3000) {
+      await sendMessage(token, chatId, "The AI did not return a usable draft. No post was saved. Please try a shorter or clearer brief.");
+      return;
+    }
+
+    await env.DB.prepare("INSERT INTO ai_content_drafts (topic, body, status, model, created_by) VALUES (?, ?, 'draft', ?, ?)")
+      .bind(brief, body, model, actor?.id ?? null).run();
+    const draft = await env.DB.prepare("SELECT id FROM ai_content_drafts WHERE created_by IS ? ORDER BY id DESC LIMIT 1")
+      .bind(actor?.id ?? null).first<{ id: number }>();
+    if (draft) {
+      await env.DB.prepare("INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES (?, 'ai_draft.created', 'ai_content_draft', ?, ?)")
+        .bind(actor?.id ?? null, draft.id, JSON.stringify({ model, brief_length: brief.length })).run();
+      await sendMessage(token, chatId, "AI draft #" + draft.id + " is ready for review. It has NOT been published.\n\nUse /ai_show " + draft.id + " to review it, then /ai_publish " + draft.id + " to publish or /ai_reject " + draft.id + " to discard it.");
+    } else {
+      await sendMessage(token, chatId, "The draft was generated but its record could not be confirmed. Please check /ai_queue before retrying.");
+    }
+  } catch {
+    console.error("AI draft generation failed");
+    await sendMessage(token, chatId, "AI drafting is temporarily unavailable. No public post was made. Please try again later.");
+  }
+}
+
+async function showAiDraftQueue(env: Env, token: string, chatId: number, telegramUserId: number): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  const result = await env.DB.prepare("SELECT id, topic, created_at FROM ai_content_drafts WHERE status = 'draft' ORDER BY id DESC LIMIT 10")
+    .all<{ id: number; topic: string; created_at: string }>();
+  const drafts = result.results ?? [];
+  if (!drafts.length) {
+    await sendMessage(token, chatId, "The AI draft queue is empty.");
+    return;
+  }
+  const rows = drafts.map((draft) => "#" + draft.id + " — " + draft.topic.slice(0, 180) + "\n/ai_show " + draft.id);
+  await sendMessage(token, chatId, "AI drafts awaiting review:\n\n" + rows.join("\n\n"));
+}
+
+async function showAiDraft(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  const id = Number(text.trim().split(/\s+/, 2)[1]);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    await sendMessage(token, chatId, "Format: /ai_show draft-id");
+    return;
+  }
+  const draft = await env.DB.prepare("SELECT id, topic, body, status FROM ai_content_drafts WHERE id = ?")
+    .bind(id).first<{ id: number; topic: string; body: string; status: string }>();
+  if (!draft) {
+    await sendMessage(token, chatId, "AI draft not found.");
+    return;
+  }
+  const review = draft.status === "draft" ? "\n\nPublish: /ai_publish " + draft.id + "\nReject: /ai_reject " + draft.id : "\n\nThis draft is no longer awaiting review.";
+  await sendMessage(token, chatId, "AI DRAFT #" + draft.id + " · " + draft.status.toUpperCase() + "\n\nBrief: " + draft.topic + "\n\n" + draft.body + review);
+}
+
+async function publishAiDraft(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  if (!env.TELEGRAM_CHANNEL_ID) {
+    await sendMessage(token, chatId, "The Telegram channel is not configured.");
+    return;
+  }
+  const id = Number(text.trim().split(/\s+/, 2)[1]);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    await sendMessage(token, chatId, "Format: /ai_publish draft-id");
+    return;
+  }
+  const draft = await env.DB.prepare("SELECT id, body FROM ai_content_drafts WHERE id = ? AND status = 'draft'")
+    .bind(id).first<{ id: number; body: string }>();
+  if (!draft) {
+    await sendMessage(token, chatId, "No draft with that ID is awaiting publication.");
+    return;
+  }
+  const claimed = await env.DB.prepare("UPDATE ai_content_drafts SET status = 'publishing', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'draft'")
+    .bind(id).run();
+  if (claimed.meta.changes === 0) {
+    await sendMessage(token, chatId, "This draft has already changed state. Check /ai_queue.");
+    return;
+  }
+  try {
+    const sent = await telegramApi<{ message_id: number }>(token, "sendMessage", {
+      chat_id: env.TELEGRAM_CHANNEL_ID,
+      text: draft.body,
+      disable_web_page_preview: true
+    });
+    await env.DB.prepare("UPDATE ai_content_drafts SET status = 'published', published_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), telegram_message_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'publishing'")
+      .bind(String(sent.message_id), id).run();
+    await env.DB.prepare("INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details_json) VALUES ((SELECT id FROM users WHERE telegram_user_id = ?), 'ai_draft.published', 'ai_content_draft', ?, ?)")
+      .bind(telegramUserId, id, JSON.stringify({ telegram_message_id: sent.message_id })).run();
+    await sendMessage(token, chatId, "AI draft #" + id + " was published to the FUTURE FACTORY channel.");
+  } catch {
+    await env.DB.prepare("UPDATE ai_content_drafts SET status = 'draft', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'publishing'")
+      .bind(id).run();
+    await sendMessage(token, chatId, "Telegram could not publish this draft. It has been returned to the review queue.");
+  }
+}
+
+async function rejectAiDraft(env: Env, token: string, chatId: number, telegramUserId: number, text: string): Promise<void> {
+  if (!isAdmin(env, telegramUserId, chatId)) {
+    await sendMessage(token, chatId, "This command is for admins only.");
+    return;
+  }
+  const id = Number(text.trim().split(/\s+/, 2)[1]);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    await sendMessage(token, chatId, "Format: /ai_reject draft-id");
+    return;
+  }
+  const result = await env.DB.prepare("UPDATE ai_content_drafts SET status = 'rejected', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'draft'")
+    .bind(id).run();
+  if (result.meta.changes) {
+    await env.DB.prepare("INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id) VALUES ((SELECT id FROM users WHERE telegram_user_id = ?), 'ai_draft.rejected', 'ai_content_draft', ?)")
+      .bind(telegramUserId, id).run();
+    await sendMessage(token, chatId, "AI draft #" + id + " was rejected and will not be published.");
+  } else {
+    await sendMessage(token, chatId, "No draft with that ID is awaiting review.");
+  }
+}
+
 async function handleCommand(
   env: Env,
   token: string,
@@ -1388,6 +1554,27 @@ async function handleCommand(
     if (handled) return;
   }
   const command = text.trim().split(/\s+/, 1)[0].split("@")[0].toLowerCase();
+
+  if (command === "/ai_draft") {
+    await createAiDraft(env, token, chatId, telegramUserId, text);
+    return;
+  }
+  if (command === "/ai_queue") {
+    await showAiDraftQueue(env, token, chatId, telegramUserId);
+    return;
+  }
+  if (command === "/ai_show") {
+    await showAiDraft(env, token, chatId, telegramUserId, text);
+    return;
+  }
+  if (command === "/ai_publish") {
+    await publishAiDraft(env, token, chatId, telegramUserId, text);
+    return;
+  }
+  if (command === "/ai_reject") {
+    await rejectAiDraft(env, token, chatId, telegramUserId, text);
+    return;
+  }
 
   if (command === "/event_add") {
     await createAdminEntry(env, token, chatId, telegramUserId, text.trim(), "event");
@@ -1445,7 +1632,7 @@ async function handleCommand(
     await sendMessage(
       token,
       chatId,
-      "Admin commands:\n/admin_stats — view audience, activity, and publishing stats\n/post_queue — view scheduled and failed channel posts\n/post_cancel slug — cancel a scheduled channel post\n/post_retry slug — retry a failed channel post\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
+      "Admin commands:\n/ai_draft brief — generate a draft with Workers AI (2 per 24 hours)\n/ai_queue — list drafts awaiting review\n/ai_show id — inspect a draft\n/ai_publish id — publish an approved draft to the channel\n/ai_reject id — reject a draft\n/admin_stats — view audience, activity, and publishing stats\n/post_queue — view scheduled and failed channel posts\n/post_cancel slug — cancel a scheduled channel post\n/post_retry slug — retry a failed channel post\n/event_add slug | title | description — create an open event\n/event_resolve slug | yes or no | source | notes — resolve an event\n/initiative_add slug | title | description — publish an initiative\n/initiative_queue — list proposals\n/initiative_review slug | approve or reject — review an initiative\n/mission_add slug | title | description | FP — open a mission\n/mission_queue — review submissions\n/mission_review slug | Telegram ID | approve or reject — review a submission\n\nAdmin commands work only in a private chat with the bot.",
     );
     return;
   }
