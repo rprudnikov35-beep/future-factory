@@ -492,6 +492,10 @@ async function submitMission(
     await sendMessage(token, chatId, "Your submission is already in the review queue.");
     return;
   }
+  if (member.status !== "joined" && member.status !== "rejected") {
+    await sendMessage(token, chatId, "This mission is not accepting a submission in its current state.");
+    return;
+  }
 
   if (slug === "founding-signal") {
     const hasForecast = /forecast\s*:/i.test(submission);
@@ -520,7 +524,7 @@ async function submitMission(
       `).bind(member.id, JSON.stringify({ mission_id: member.mission_id, user_id: member.user_id, rule: "founding_signal_format_v1" })),
     ]);
     await sendMessage(token, chatId,
-      `Your FOUNDING SIGNAL submission passed the automatic checks. ${member.points_reward} FP credited ⭐\\nThank you for contributing!`);
+      `Your FOUNDING SIGNAL submission passed the automatic checks. ${member.points_reward} FP credited ⭐\nThank you for contributing!`);
     return;
   }
 
