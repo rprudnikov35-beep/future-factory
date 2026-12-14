@@ -9,6 +9,7 @@ const scheduledPostsMigration = readFileSync(new URL("../db/migrations/0002_sche
 const launchRescheduleMigration = readFileSync(new URL("../db/migrations/0003_reschedule_launch_post.sql", import.meta.url), "utf8");
 const cancelDuplicatePostsMigration = readFileSync(new URL("../db/migrations/0004_cancel_manual_duplicate_posts.sql", import.meta.url), "utf8");
 const predictionDraftsMigration = readFileSync(new URL("../db/migrations/0005_prediction_drafts.sql", import.meta.url), "utf8");
+const aiContentDraftsMigration = readFileSync(new URL("../db/migrations/0006_ai_content_drafts.sql", import.meta.url), "utf8");
 const seed = readFileSync(new URL("../db/seed.sql", import.meta.url), "utf8");
 
 test("Season 01 seed creates ten measurable forecasts and is safe to rerun", () => {
@@ -143,6 +144,25 @@ test("duplicate manually published posts are cancelled without removing their hi
     assert.equal(cancelled, 9);
     assert.equal(queued, 1);
     assert.ok(preserved.body.includes("How a FUTURE FACTORY forecast works"));
+  } finally {
+    db.close();
+  }
+});
+
+
+test("AI content drafts migration is idempotent and preserves review states", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(migration);
+    db.exec(aiContentDraftsMigration);
+    db.exec(aiContentDraftsMigration);
+    db.prepare("INSERT INTO users (telegram_user_id, first_name) VALUES (1, 'Admin')").run();
+    db.prepare("INSERT INTO ai_content_drafts (topic, body, model, created_by) VALUES ('AI research', 'A draft post.', '@cf/zai-org/glm-4.7-flash', 1)").run();
+    const draft = db.prepare("SELECT status, topic, body FROM ai_content_drafts WHERE id = 1").get();
+    assert.equal(draft.status, "draft");
+    assert.equal(draft.topic, "AI research");
+    assert.equal(draft.body, "A draft post.");
+    assert.throws(() => db.prepare("UPDATE ai_content_drafts SET status = 'live' WHERE id = 1").run());
   } finally {
     db.close();
   }
